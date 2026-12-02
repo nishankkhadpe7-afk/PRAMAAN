@@ -43,7 +43,7 @@ class GstRateAndTaxableTests(unittest.TestCase):
     invoice = {"net_cents": 100000_00, "tax_cents": 18000_00, "gstin": "27AABCP1000A1Z5"}
 
     def check(self, **cols):
-        from Pramaan.backend.p2 import _tax_split
+        from Pramaan.backend.sales_records import _tax_split
         return {d["field"]: d["comparison"] for d in _tax_split(cols, self.invoice, "27")}
 
     def test_standard_rate_and_matching_taxable_pass(self):

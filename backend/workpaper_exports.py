@@ -178,7 +178,7 @@ def tables(report, content_hash):
     finding_rows = {f["finding_id"]: index + 2 for index, f in enumerate(findings)}
 
     def finding_refs(ref):
-        from .p5 import related_invoices
+        from .workpapers import related_invoices
         return [f for f in findings if ref == f["object_ref"] or ref in related_invoices(f, snapshot)]
 
     def says(related):
@@ -624,7 +624,7 @@ observations are signals for human review, not audit conclusions.
 
 
 def original_register(report):
-    from .p5 import register_bytes
+    from .workpapers import register_bytes
     return register_bytes(report["register"])
 
 

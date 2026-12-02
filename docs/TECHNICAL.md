@@ -153,8 +153,8 @@ flowchart LR
 | --------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Web application       | [web](../web/)                                                                                    | Client records, preserved sources, audit runs, findings, workpapers, and integrity views. No direct database access. |
 | API/policy boundary   | [backend/app.py](../backend/app.py)                                                               | Authenticated FastAPI routes, policy checks, domain orchestration, and UI read models.                               |
-| Domain/audit services | [backend/p2.py](../backend/p2.py), [backend/p3.py](../backend/p3.py), [backend/p5.py](../backend/p5.py) | Lifecycle/reconciliation, snapshot tests and sampling, then review/package generation.                               |
-| Security/trail        | [backend/security.py](../backend/security.py), [backend/p4.py](../backend/p4.py)                     | Hashed credential storage, expiry/revocation, constrained SQLite connections, and local audit events.                |
+| Domain/audit services | [backend/sales_records.py](../backend/sales_records.py), [backend/audit_runs.py](../backend/audit_runs.py), [backend/audit_rules.py](../backend/audit_rules.py), [backend/workpapers.py](../backend/workpapers.py) | Lifecycle/reconciliation, snapshot tests and sampling, then review/package generation.                               |
+| Security/trail        | [backend/security.py](../backend/security.py), [backend/audit_integrity.py](../backend/audit_integrity.py)                     | Hashed credential storage, expiry/revocation, constrained SQLite connections, and local audit events.                |
 | MCP adapter           | [backend/mcp_server.py](../backend/mcp_server.py)                                                 | Official SDK adapter with no direct DB/domain imports; it delegates each tool call to FastAPI.                       |
 | Content vault         | selected data root                                                                             | SHA-256-addressed bytes for source files and evidence.                                                               |
 
@@ -381,7 +381,7 @@ AI cannot change role, write client records as an auditor, finalize a human conc
 
 ## Investigation agent
 
-The investigation agent traces **one exception at a time** for the auditor: *goal → plan → act → check → re-plan*. It runs from the **Agent investigation** panel on any finding page, or through the `investigate_finding` MCP tool. Code: [backend/p6_agent.py](../backend/p6_agent.py), [backend/party_match.py](../backend/party_match.py), [web/src/investigate.tsx](../web/src/investigate.tsx).
+The investigation agent traces **one exception at a time** for the auditor: *goal → plan → act → check → re-plan*. It runs from the **Agent investigation** panel on any finding page, or through the `investigate_finding` MCP tool. Code: [backend/investigation_agent.py](../backend/investigation_agent.py), [backend/investigation_results.py](../backend/investigation_results.py), [backend/party_match.py](../backend/party_match.py), [web/src/investigate.tsx](../web/src/investigate.tsx).
 
 | Step | What happens | Who decides |
 |---|---|---|

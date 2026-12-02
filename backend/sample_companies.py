@@ -27,7 +27,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
-from . import p3_crypto
+from . import audit_crypto
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "sample-companies"
@@ -87,8 +87,8 @@ def money(value: Decimal) -> str:
 
 def road_km(a: str, b: str) -> int:
     (_, _, la1, lo1), (_, _, la2, lo2) = CITIES[a], CITIES[b]
-    p1, p2 = math.radians(la1), math.radians(la2)
-    h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lo2 - lo1) / 2) ** 2
+    p1, sales_records = math.radians(la1), math.radians(la2)
+    h = math.sin((sales_records - p1) / 2) ** 2 + math.cos(p1) * math.cos(sales_records) * math.sin(math.radians(lo2 - lo1) / 2) ** 2
     return max(25, round(2 * 6371 * math.asin(math.sqrt(h)) * 1.25))  # straight line x1.25 ~ road distance
 
 
@@ -344,7 +344,7 @@ class Company:
                                "hsn_code": inv["hsn"], "invoice_date": inv["date"].isoformat()}
                     ack = inv["date"] + timedelta(days=inv.get("ack_days_late", 0))
                     ver.append([inv["invoice_id"], "true", "true", "NOT_PERFORMED", "NOT_PERFORMED", "synthetic_demo_irp_signed",
-                                p3_crypto.sign_envelope(payload), ack.isoformat()])
+                                audit_crypto.sign_envelope(payload), ack.isoformat()])
                 else:
                     ver.append([inv["invoice_id"], "false", "false", "UNAVAILABLE", "UNAVAILABLE", "synthetic_missing_irn", "", ""])
         if self.hiding:

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
-from Pramaan.backend import app as p1, p3, p4, security
+from Pramaan.backend import app as p1, audit_runs, audit_integrity, security
 
 
 class P4GateTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class P4GateTests(unittest.TestCase):
         self.client_token = security.issue("employee-1", "client_employee")
         self.auditor_token = security.issue("auditor-1", "auditor")
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
 
     def tearDown(self):
         self.client.close()
@@ -110,7 +110,7 @@ class P4GateTests(unittest.TestCase):
     def test_constrained_sql_cannot_escalate_or_write_business(self):
         for role in ("auditor", "client_employee"):
             marker = security.identity.set({"subject": "sql-test", "role": role})
-            db = p3.db_open()
+            db = audit_runs.db_open()
             try:
                 statements = ["DROP TABLE events", "PRAGMA writable_schema=ON", "ATTACH DATABASE ':memory:' AS bypass", "DELETE FROM events"]
                 statements += (["INSERT INTO p2_customers VALUES('bad','bad',NULL)", "UPDATE p2_journal_lines SET debit_cents=1", "DELETE FROM p2_journals", "UPDATE sales SET invoice='{}'", "UPDATE p3_dataset_rows SET record_json='{}'"] if role == "auditor" else ["DELETE FROM p3_audit_runs", "DELETE FROM p3_samples", "SELECT * FROM p3_audit_runs"])

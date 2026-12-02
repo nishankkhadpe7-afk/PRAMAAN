@@ -108,10 +108,10 @@ def event_actor():
 
 def bootstrap():
     """Trusted migration entry point; never used on a constrained connection."""
-    from . import app as p1, p3
+    from . import app as p1, audit_runs
     reset = identity.set(None)
     try:
-        db = p3.db_open()
+        db = audit_runs.db_open()
         db.executescript("""
           CREATE TABLE IF NOT EXISTS p4_record_versions(seq INTEGER PRIMARY KEY, sale_id TEXT, record TEXT, field TEXT, before_json TEXT, after_json TEXT, actor TEXT);
           CREATE TABLE IF NOT EXISTS p4_changes(run_id TEXT NOT NULL, current_hash TEXT NOT NULL, report_json TEXT NOT NULL, PRIMARY KEY(run_id,current_hash));
@@ -126,7 +126,7 @@ def bootstrap():
           CREATE TRIGGER IF NOT EXISTS access_log_no_update BEFORE UPDATE ON access_log BEGIN SELECT RAISE(ABORT,'access log is append-only'); END;
           CREATE TRIGGER IF NOT EXISTS access_log_no_delete BEFORE DELETE ON access_log BEGIN SELECT RAISE(ABORT,'access log is append-only'); END;
         """)
-        from .p5 import init_p5
+        from .workpapers import init_p5
         init_p5(db)
         from .assurance import init_assurance
         init_assurance(db)

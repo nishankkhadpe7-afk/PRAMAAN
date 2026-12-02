@@ -2,7 +2,7 @@
 
 Two review rounds: **round 1** (P0/P1, items 1–24) and **round 2** (P2/P3, items R2-1 to R2-10, [below](#round-2-p2p3-remediation)). Round 2 re-checked round 1 before building on it and corrected one claim (item 19).
 
-This review covers how PRAMAAN reads real-world source files: Tally XML exports, bank statements (PDF and CSV) and invoice PDFs. It records what was already in place, what was missing, what was fixed, and what is still not done. Code: [backend/document_import.py](../backend/document_import.py), [backend/p2.py](../backend/p2.py) (registers), [backend/p6_agent.py](../backend/p6_agent.py) (bank statements), [backend/p3.py](../backend/p3.py) (evidence and invoice readings). Tests: [backend/tests/test_document_import.py](../backend/tests/test_document_import.py), [web/src/imports.test.tsx](../web/src/imports.test.tsx).
+This review covers how PRAMAAN reads real-world source files: Tally XML exports, bank statements (PDF and CSV) and invoice PDFs. It records what was already in place, what was missing, what was fixed, and what is still not done. Code: [backend/document_import.py](../backend/document_import.py), [backend/sales_records.py](../backend/sales_records.py) (registers), [backend/investigation_agent.py](../backend/investigation_agent.py) (bank statements), [backend/audit_runs.py](../backend/audit_runs.py) (evidence and invoice readings). Tests: [backend/tests/test_document_import.py](../backend/tests/test_document_import.py), [web/src/imports.test.tsx](../web/src/imports.test.tsx).
 
 **Principles kept throughout**
 - **Deterministic.** No AI is used in any reader or check. The same file always gives the same result.

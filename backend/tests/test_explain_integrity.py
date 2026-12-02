@@ -7,7 +7,7 @@ import uuid
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from Pramaan.backend import app as p1, explain, p3, security
+from Pramaan.backend import app as p1, explain, audit_runs, security
 
 
 class ExplainIntegrityTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ExplainIntegrityTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("ex-client", "client_employee"), "auditor": security.issue("ex-auditor", "auditor")}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         self.request("POST", "/p2/customers", "client", {"customer_id": "EX-CO", "name": "Explain synthetic company"})
         self.request("POST", "/p2/sales", "client", {"order_id": "EX-O", "dispatch_id": "EX-D", "invoice_id": "EX-I", "journal_id": "EX-J", "customer_id": "EX-CO", "bill_no": "EX-B",
                                                      "order_date": "2026-03-30", "dispatch_date": "2026-03-30", "invoice_date": "2026-03-30", "net_amount": "100.00"})
@@ -55,7 +55,7 @@ class ExplainIntegrityTests(unittest.TestCase):
         self.assertTrue(self.request("POST", f"/p3/audit-runs/{self.run['run_id']}/reproduce").json()["identical"])
 
     def test_indian_amount_grouping_and_financial_year_quarters(self):
-        from Pramaan.backend.p5_exports import fy_quarter
+        from Pramaan.backend.workpaper_exports import fy_quarter
         self.assertEqual(explain.inr("295000"), "₹2,95,000.00")
         self.assertEqual(explain.inr("12345678.5"), "₹1,23,45,678.50")
         self.assertEqual(explain.inr("-500"), "-₹500.00")

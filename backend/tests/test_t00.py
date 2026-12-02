@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from Pramaan.backend import app as p1, p3, p5, security, t00
+from Pramaan.backend import app as p1, audit_runs, workpapers, security, register_reconciliation
 
 
 class T00NormalizationTests(unittest.TestCase):
@@ -20,17 +20,17 @@ class T00NormalizationTests(unittest.TestCase):
                                     ("Gross Amt", "48,400", "48400.00"), ("Gross Amt", "48400.000", "48400.00"),
                                     ("Gross Amt", "1,23,456.70", "123456.7"), ("Customer", "  ACME\t  Ltd ", "ACME Ltd")]:
             with self.subTest(field=field, left=left):
-                self.assertEqual(t00.compare(field, left, right)["comparison"], "EQUAL")
+                self.assertEqual(register_reconciliation.compare(field, left, right)["comparison"], "EQUAL")
         for field, left, right in [("Bill No", "00026", "26"), ("GST No", "001ABC", "1ABC"),
                                     ("Bill No", " B-1", "B-1"), ("GST No", "abc", "ABC")]:
-            self.assertEqual(t00.compare(field, left, right)["comparison"], "DIFFERENT")
+            self.assertEqual(register_reconciliation.compare(field, left, right)["comparison"], "DIFFERENT")
 
     def test_dash_and_dot_dates_read_like_slash_dates(self):
         # p2-t00-v5: Indian exports often write 01-04-2025 or 01.04.2025; the same separator must be used twice.
-        self.assertEqual(t00.normalize("Date", "01-04-2025", "DMY"), {"status": "VALID", "value": "2025-04-01"})
-        self.assertEqual(t00.normalize("Date", "13.04.2025", "DMY"), {"status": "VALID", "value": "2025-04-13"})
-        self.assertEqual(t00.detect_date_order(["13-04-2025", "01-05-2025"])["order"], "DMY")
-        self.assertEqual(t00.normalize("Date", "01-04.2025", "DMY")["status"], "INVALID")
+        self.assertEqual(register_reconciliation.normalize("Date", "01-04-2025", "DMY"), {"status": "VALID", "value": "2025-04-01"})
+        self.assertEqual(register_reconciliation.normalize("Date", "13.04.2025", "DMY"), {"status": "VALID", "value": "2025-04-13"})
+        self.assertEqual(register_reconciliation.detect_date_order(["13-04-2025", "01-05-2025"])["order"], "DMY")
+        self.assertEqual(register_reconciliation.normalize("Date", "01-04.2025", "DMY")["status"], "INVALID")
 
     def test_missing_invalid_and_fractional_cent_never_equal(self):
         for field, value in [("Date", "13/4/2026"), ("Date", "2026-02-30"), ("Date", "04-13/2026"),
@@ -38,33 +38,33 @@ class T00NormalizationTests(unittest.TestCase):
                              ("Gross Amt", "1e3"), ("Gross Amt", "100.001"), ("Gross Amt", "₹48400"),
                              ("Customer", ""), ("Bill No", " ")]:
             with self.subTest(field=field, value=value):
-                result = t00.compare(field, value, value)
+                result = register_reconciliation.compare(field, value, value)
                 self.assertEqual(result["comparison"], "PARSE_REVIEW")
                 self.assertIsNone(result["normalized_difference"])
 
 
 class T00DateOrderTests(unittest.TestCase):
     def test_order_is_detected_from_the_file_and_never_guessed(self):
-        self.assertEqual(t00.detect_date_order(["13/04/2025", "5/4/2025", "2025-04-01", None])["order"], "DMY")
-        self.assertEqual(t00.detect_date_order(["4/13/2025", "5/4/2025"])["order"], "MDY")
-        self.assertEqual(t00.detect_date_order(["13/04/2025", "4/13/2025"])["order"], "CONFLICT")
-        self.assertIsNone(t00.detect_date_order(["5/4/2025", "1/2/2025"])["order"])
-        self.assertEqual(t00.normalize("Date", "12/04/2025", "DMY")["value"], "2025-04-12")
-        self.assertEqual(t00.normalize("Date", "12/04/2025", "MDY")["value"], "2025-12-04")
-        self.assertEqual(t00.normalize("Date", "13/04/2025", None)["value"], "2025-04-13")   # settles itself
-        self.assertEqual(t00.normalize("Date", "12/04/2025", None)["status"], "INVALID")     # cannot be settled
-        self.assertEqual(t00.normalize("Date", "13/04/2025", "MDY")["status"], "INVALID")    # contradicts the stated order
-        self.assertEqual(t00.compare("Date", "12/04/2025", "2025-04-12", "DMY")["comparison"], "EQUAL")
+        self.assertEqual(register_reconciliation.detect_date_order(["13/04/2025", "5/4/2025", "2025-04-01", None])["order"], "DMY")
+        self.assertEqual(register_reconciliation.detect_date_order(["4/13/2025", "5/4/2025"])["order"], "MDY")
+        self.assertEqual(register_reconciliation.detect_date_order(["13/04/2025", "4/13/2025"])["order"], "CONFLICT")
+        self.assertIsNone(register_reconciliation.detect_date_order(["5/4/2025", "1/2/2025"])["order"])
+        self.assertEqual(register_reconciliation.normalize("Date", "12/04/2025", "DMY")["value"], "2025-04-12")
+        self.assertEqual(register_reconciliation.normalize("Date", "12/04/2025", "MDY")["value"], "2025-12-04")
+        self.assertEqual(register_reconciliation.normalize("Date", "13/04/2025", None)["value"], "2025-04-13")   # settles itself
+        self.assertEqual(register_reconciliation.normalize("Date", "12/04/2025", None)["status"], "INVALID")     # cannot be settled
+        self.assertEqual(register_reconciliation.normalize("Date", "13/04/2025", "MDY")["status"], "INVALID")    # contradicts the stated order
+        self.assertEqual(register_reconciliation.compare("Date", "12/04/2025", "2025-04-12", "DMY")["comparison"], "EQUAL")
 
 
 class T00OptionalFieldTests(unittest.TestCase):
     def test_gstin_blank_on_both_sides_is_not_applicable_but_one_side_still_needs_review(self):
         # Found on real data (UCI Online Retail II): every matched row was flagged only because neither side had a GSTIN.
         for left, right in [(None, None), ("", None), ("  ", "")]:
-            self.assertEqual(t00.compare("GST No", left, right)["comparison"], "NOT_APPLICABLE")
+            self.assertEqual(register_reconciliation.compare("GST No", left, right)["comparison"], "NOT_APPLICABLE")
         for left, right in [(None, "27AAPFU0939F1ZV"), ("27AAPFU0939F1ZV", "")]:
-            self.assertEqual(t00.compare("GST No", left, right)["comparison"], "PARSE_REVIEW")
-        self.assertEqual(t00.compare("Customer", None, None)["comparison"], "PARSE_REVIEW")  # required fields never become not-applicable
+            self.assertEqual(register_reconciliation.compare("GST No", left, right)["comparison"], "PARSE_REVIEW")
+        self.assertEqual(register_reconciliation.compare("Customer", None, None)["comparison"], "PARSE_REVIEW")  # required fields never become not-applicable
 
 
 class T00IntegrationTests(unittest.TestCase):
@@ -75,7 +75,7 @@ class T00IntegrationTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("t00-client", "client_employee"), "auditor": security.issue("t00-auditor", "auditor"), "human": security.issue("t00-reviewer", "auditor", human=True)}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         self.api('POST', '/p2/customers', 'client', {"customer_id":"C-00", "name":"Demo Customer", "gstin":"001DEMO-GST"})
         self.rows = []
         for n in range(1, 27):
@@ -115,7 +115,7 @@ class T00IntegrationTests(unittest.TestCase):
         d = finding['field_differences'][0]
         self.assertEqual((d['field'], d['register_value'], d['system_value']), ('Gross Amt', '58,400', '48400.00'))
         self.assertEqual(d['normalized_difference'], {'cents':1000000, 'inr':'10000.00'})
-        self.assertEqual(result['ruleset_hash'], p1.digest(p1.canonical(t00.RULE)))
+        self.assertEqual(result['ruleset_hash'], p1.digest(p1.canonical(register_reconciliation.RULE)))
         self.assertEqual((p1.VAULT/upload['sha256']).read_bytes(), self.source)
         self.assertEqual(upload['sha256'], p1.digest(self.source))
         repeat = self.api('POST', f"/p2/registers/{upload['upload_id']}/reconcile").json()
@@ -124,7 +124,7 @@ class T00IntegrationTests(unittest.TestCase):
         context = self.api('GET', f"/ui/runs/{run_id}/context?upload_id={upload['upload_id']}").json()
         enriched = next(f for f in context['findings'] if f['test_id']=='T00')
         self.assertEqual(enriched['ruleset_version'], 'p2-t00-v5')
-        self.assertEqual(context['reconciliation_rule'], t00.RULE)
+        self.assertEqual(context['reconciliation_rule'], register_reconciliation.RULE)
         self.assertTrue(set(enriched['evidence_ids']) <= context['evidence_index'].keys())
         self.assertEqual(enriched['field_differences'], finding['field_differences'])
 
@@ -194,4 +194,4 @@ class T00IntegrationTests(unittest.TestCase):
         new_package = self.api('POST', f'/p5/runs/{new_run}/packages', body={'upload_id':uid}).json()['package_id']
         report = self.api('GET', f'/p5/packages/{new_package}').json()
         self.assertEqual(report['reconciliation_rule']['version'], 'p2-t00-v5')
-        self.assertEqual(report['receipt']['reconciliation_rules'][0]['hash'], p1.digest(p1.canonical(t00.RULE)))
+        self.assertEqual(report['receipt']['reconciliation_rules'][0]['hash'], p1.digest(p1.canonical(register_reconciliation.RULE)))

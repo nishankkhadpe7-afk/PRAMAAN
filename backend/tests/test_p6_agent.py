@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, bank_evidence, p3, p6_agent, proof, security
+from Pramaan.backend import app as p1, bank_evidence, audit_runs, investigation_agent, proof, security
 from Pramaan.backend.evaluate_agent import build_instance
 from Pramaan.backend.party_match import compare
 
@@ -21,33 +21,33 @@ class FrozenBankProofTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             with patch.multiple(p1, ROOT=root, DB_PATH=root / "p1.sqlite3", VAULT=root / "vault"):
-                p3.import_fixture_dataset()
-                initial = p3.create_audit_run(p3.AuditRunIn(
+                audit_runs.import_fixture_dataset()
+                initial = audit_runs.create_audit_run(audit_runs.AuditRunIn(
                     period_start="2025-04-01", period_end="2025-06-30", sampling_seed="frozen-bank-test-seed",
                 ))["run_id"]
-                db = p3.db_open()
+                db = audit_runs.db_open()
                 try:
                     original = proof.Run(db, initial)
                     invoice = original.invoices["INV-003"]
                     initial_link = original._bank_link(invoice)
                     self.assertEqual(initial_link["title"], "No bank statement in this run")
                     source = f"date,amount,direction,narration,reference\n2025-07-01,1.00,credit,TRANSFER,{invoice['bill_no']}\n"
-                    uploaded = p6_agent.upload_bank_statement(p6_agent.BankStatementIn(
+                    uploaded = investigation_agent.upload_bank_statement(investigation_agent.BankStatementIn(
                         period="July 2025", source_base64=base64.b64encode(source.encode()).decode(),
                     ))
-                    rerun_id = p3.rerun_audit(initial)["run_id"]
+                    rerun_id = audit_runs.rerun_audit(initial)["run_id"]
                     self.assertNotEqual(rerun_id, initial)
                     self.assertEqual(proof.Run(db, initial)._bank_link(invoice), initial_link)
                     link = proof.Run(db, rerun_id)._bank_link(invoice)
                     self.assertEqual(link["sources"][0]["sha256"], uploaded["sha256"])
-                    self.assertTrue(p3.reproduce_audit_run(rerun_id)["identical"])
+                    self.assertTrue(audit_runs.reproduce_audit_run(rerun_id)["identical"])
                 finally:
                     db.close()
 
     def test_exact_references_and_later_uploads(self):
         with sqlite3.connect(":memory:") as db:
             db.row_factory = sqlite3.Row
-            p6_agent.init_p6(db)
+            investigation_agent.init_p6(db)
             invoices = [
                 {"invoice_id": invoice_id, "bill_no": bill, "gross_cents": 100,
                  "invoice_date": "2026-01-01"}
@@ -108,7 +108,7 @@ class AgentTests(unittest.TestCase):
         cls.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("agent-auditor", "auditor"),
                       "human": security.issue("human-reviewer", "auditor", human=True), "agent": security.issue("mcp-agent", "auditor", agent=True)}
         cls.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         cls.data = build_instance(cls.request)
         cls.run_id = cls.data["run_id"]
         cls.by_kind = {}
@@ -215,7 +215,7 @@ class AgentTests(unittest.TestCase):
         async def go():
             marker = security.identity.set({"subject": "agent-auditor", "role": "auditor", "human": False, "channel": "api"})
             try:
-                return await p6_agent.run_investigation(self.run_id, None, "llm", poster=self.scripted(turns), cfg={"api_key": "x", "model": "recorded-test-model", "base_url": "http://local"}, invoice_id=invoice_id)
+                return await investigation_agent.run_investigation(self.run_id, None, "llm", poster=self.scripted(turns), cfg={"api_key": "x", "model": "recorded-test-model", "base_url": "http://local"}, invoice_id=invoice_id)
             finally:
                 security.identity.reset(marker)
         return asyncio.run(go())
@@ -316,7 +316,7 @@ class AgentTests(unittest.TestCase):
         async def go():
             marker = security.identity.set({"subject": "agent-auditor", "role": "auditor", "human": False, "channel": "api"})
             try:
-                return await p6_agent.run_investigation(self.run_id, None, "llm", poster=poster, invoice_id=invoice_id,
+                return await investigation_agent.run_investigation(self.run_id, None, "llm", poster=poster, invoice_id=invoice_id,
                                                         cfg={"api_key": "x", "model": "primary-model", "fallback_models": ["busy-model", "dropped-model", "backup-model"], "base_url": "http://local"})
             finally:
                 security.identity.reset(marker)
@@ -332,7 +332,7 @@ class AgentTests(unittest.TestCase):
         async def go():
             marker = security.identity.set({"subject": "agent-auditor", "role": "auditor", "human": False, "channel": "api"})
             try:
-                return await p6_agent.run_investigation(self.run_id, None, "llm", poster=poster, invoice_id=invoice_id, cfg=cfg)
+                return await investigation_agent.run_investigation(self.run_id, None, "llm", poster=poster, invoice_id=invoice_id, cfg=cfg)
             finally:
                 security.identity.reset(marker)
         return asyncio.run(go())

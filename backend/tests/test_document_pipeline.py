@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, document_import as di, fixtures_documents as fx, ocr, p3, security, tally_connector
+from Pramaan.backend import app as p1, document_import as di, fixtures_documents as fx, ocr, audit_runs, security, tally_connector
 from Pramaan.backend.evaluate_agent import build_instance
 
 HAS_TESSERACT = ocr.tesseract_path() is not None
@@ -108,7 +108,7 @@ class NormalisationTests(unittest.TestCase):
                 self.assertEqual(di.parse_date(text), iso)
 
     def test_csv_with_bank_header_names_and_drcr_column(self):
-        from Pramaan.backend.p6_agent import parse_bank_csv
+        from Pramaan.backend.investigation_agent import parse_bank_csv
         csv_text = ("Txn Date,Particulars,Ref No,Amount,Dr/Cr,Closing Balance\n"
                     "14-04-2025,NEFT CR SHARMA,N104250001234,118000.00,Cr,\"3,68,000.00 Cr\"\n"
                     "18-04-2025,Rent,CHQ000451,45000.00,Dr,\"3,23,000.00\"\n")
@@ -128,7 +128,7 @@ class SplitColumnCsvTests(unittest.TestCase):
               "13/01/23,Misc,REF1234567,14/01/23,0,55,1780.23\n")
 
     def test_split_columns_value_dates_and_damaged_references(self):
-        from Pramaan.backend.p6_agent import parse_bank_csv
+        from Pramaan.backend.investigation_agent import parse_bank_csv
         report = {}
         rows = parse_bank_csv(self.SAMPLE.encode(), report)
         self.assertEqual([(r["txn_date"], r["direction"], r["amount_cents"]) for r in rows],
@@ -143,7 +143,7 @@ class SplitColumnCsvTests(unittest.TestCase):
         self.assertEqual(di.duplicate_rows(rows + [{**rows[1], "row_no": 5}]), [{"row_no": 5, "same_as_row": 2}])
 
     def test_a_row_with_both_or_neither_amount_is_refused(self):
-        from Pramaan.backend.p6_agent import parse_bank_csv
+        from Pramaan.backend.investigation_agent import parse_bank_csv
         with self.assertRaisesRegex(ValueError, "exactly one of Withdrawal or Deposit"):
             parse_bank_csv(self.SAMPLE.replace("3950,0,", "3950,10,").encode())
         with self.assertRaisesRegex(ValueError, "exactly one of Withdrawal or Deposit"):
@@ -331,7 +331,7 @@ class PipelineApiTests(unittest.TestCase):
         cls.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("auditor", "auditor"),
                       "human": security.issue("reviewer", "auditor", human=True)}
         cls.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         cls.data = build_instance(cls.request)
 
     @classmethod

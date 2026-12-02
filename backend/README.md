@@ -30,7 +30,7 @@ To switch identity, capture another token with `--subject judge-auditor --role a
 For a synthetic audit demo, a trusted local administrator can load the existing pack before issuing judge credentials:
 
 ```powershell
-& $pramaanPython -c 'from Pramaan.backend.security import bootstrap; from Pramaan.backend.p3 import import_fixture_dataset; bootstrap(); import_fixture_dataset()'
+& $pramaanPython -c 'from Pramaan.backend.security import bootstrap; bootstrap(); from Pramaan.backend.audit_runs import import_fixture_dataset; import_fixture_dataset()'
 & $pramaanPython -m Pramaan.backend.agent_console create_audit_run --arguments '{"payload":{"period_start":"2025-04-01","period_end":"2026-03-31","sampling_seed":"judge-demo-seed-2026"}}'
 ```
 

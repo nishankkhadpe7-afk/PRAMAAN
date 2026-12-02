@@ -1,7 +1,7 @@
 """Integrity views over existing P3 snapshots and samples."""
 import json
 from fastapi import APIRouter, Body, HTTPException
-from . import app as p1, p3
+from . import app as p1, audit_runs
 from .security import identity
 
 router = APIRouter(prefix="/p4", tags=["P4 identity and integrity"])
@@ -46,7 +46,7 @@ def record_egress_report(report: dict):
         "denied_categories": [str(c)[:32] for c in (report.get("denied_categories") or [])][:20],
         "total_redactions": int(report.get("total_redactions") or 0),
     }
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         p1.log_event(db, "mcp-egress", "mcp_egress_filtered", safe["tool"] or "mcp", safe)
         db.commit()
@@ -57,7 +57,7 @@ def record_egress_report(report: dict):
 
 @router.get("/audit-runs/{run_id}")
 def audit_result(run_id: str):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT result_json FROM p3_audit_runs WHERE run_id=?", (run_id,)).fetchone()
         if not row:
@@ -86,7 +86,7 @@ def differences(before, after, path=""):
 @router.get("/audit-runs/{run_id}/changes")
 def post_test_changes(run_id: str):
     """Read-only change detection (B3): safe to call repeatedly and from agents."""
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return change_report(db, run_id)
     finally:
@@ -96,7 +96,7 @@ def post_test_changes(run_id: str):
 @router.post("/audit-runs/{run_id}/changes")
 def record_post_test_changes(run_id: str):
     """Record the current change report in the hash-chained log (explicit auditor action)."""
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         report = change_report(db, run_id)
         report["recorded"] = False
@@ -118,7 +118,7 @@ def change_report(db, run_id):
         if not run:
             raise HTTPException(404, "run not found")
         before = json.loads(run["snapshot_json"])
-        current = p3.snapshot_like(db, before)
+        current = audit_runs.snapshot_like(db, before)
         current_hash = p1.digest(p1.canonical(current))
         covered = current["p2_evidence"] + current["p3_evidence"] + current.get("bank_evidence", {}).get("statements", [])
         if current["dataset_manifest"]:

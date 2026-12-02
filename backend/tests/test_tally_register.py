@@ -212,7 +212,7 @@ class RealFormatRegressionTests(unittest.TestCase):
 
     def test_bank_csv_opening_balance_line_is_listed_not_fatal(self):
         from Pramaan.backend import app  # noqa: F401  (loads the package in the right order)
-        from Pramaan.backend.p6_agent import parse_bank_csv
+        from Pramaan.backend.investigation_agent import parse_bank_csv
         report = {}
         rows = parse_bank_csv(b"Date,Description,Debit,Credit,Balance\n01-04-2025,OPENING BALANCE (b/f FY24-25),,,294200\n02-04-2025,RENT APRIL,25000,,269200\n30-04-2025,NEFT-CLIENT ABC,,60000,329200\n", report)
         self.assertEqual([(r["direction"], r["amount_cents"]) for r in rows], [("debit", 2500000), ("credit", 6000000)])

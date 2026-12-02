@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from Pramaan.backend import app as p1
-from Pramaan.backend import p3
-from Pramaan.backend import p3_dataset
+from Pramaan.backend import audit_runs
+from Pramaan.backend import audit_datasets
 
 
 class P3WorkflowTests(unittest.TestCase):
@@ -170,8 +170,8 @@ class P3WorkflowTests(unittest.TestCase):
         self.assertTrue(imported["synthetic"])
         self.assertEqual(imported["file_count"], 13)
         self.assertEqual(imported["row_count"], 66)
-        self.assertEqual(p3_dataset.validate_dataset(p3_dataset.DATA_DIR)[0]["data_classification"], "synthetic-fictional-not-real-taxpayer-data")
-        ruleset = p3.load_ruleset()
+        self.assertEqual(audit_datasets.validate_dataset(audit_datasets.DATA_DIR)[0]["data_classification"], "synthetic-fictional-not-real-taxpayer-data")
+        ruleset = audit_runs.load_ruleset()
         self.assertEqual(ruleset["version"], "p3-2026-03")
         self.assertEqual(ruleset["period_end_concentration"]["classification"], "synthetic_test_only")
         self.assertEqual(ruleset["pricing"]["mapping_classification"], "synthetic_test_only")
@@ -184,7 +184,7 @@ class P3WorkflowTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_rows WHERE dataset_id=?", (imported["dataset_id"],)).fetchone()[0], 66)
         invoice_hash = db.execute("SELECT sha256 FROM p3_dataset_files WHERE dataset_id=? AND file_name='invoices.csv'", (imported["dataset_id"],)).fetchone()[0]
         source_path = p1.VAULT / invoice_hash
-        self.assertEqual(source_path.read_bytes(), (p3_dataset.DATA_DIR / "invoices.csv").read_bytes())
+        self.assertEqual(source_path.read_bytes(), (audit_datasets.DATA_DIR / "invoices.csv").read_bytes())
         db.close()
 
         status, run = self.request("POST", "/p3/audit-runs", {"period_start": "2025-04-01", "period_end": "2025-06-30", "sampling_seed": "fixture-seed-2026-001"})
@@ -288,7 +288,7 @@ class P3WorkflowTests(unittest.TestCase):
 
     def _dataset_variant(self, name, edit, refresh_manifest=True):
         variant = self.root / ("variant-" + uuid.uuid4().hex)
-        shutil.copytree(p3_dataset.DATA_DIR, variant)
+        shutil.copytree(audit_datasets.DATA_DIR, variant)
         path = variant / name
         if edit is not None:
             with path.open("r", newline="", encoding="utf-8-sig") as stream:
@@ -314,7 +314,7 @@ class P3WorkflowTests(unittest.TestCase):
 
     def test_dataset_import_rejects_corruption_and_bad_records_without_partial_rows(self):
         db = p1.connect()
-        p3_dataset.init_dataset(db)
+        audit_datasets.init_dataset(db)
         db.commit()
         variants = []
         variants.append((self._dataset_variant("invoices.csv", lambda rows: rows[0].update(gross_amount="119000")), "gross_amount"))
@@ -328,12 +328,12 @@ class P3WorkflowTests(unittest.TestCase):
         for directory, error in variants:
             with self.subTest(error=error):
                 with self.assertRaisesRegex(ValueError, error):
-                    p3_dataset.import_dataset(directory, db, p1.VAULT)
+                    audit_datasets.import_dataset(directory, db, p1.VAULT)
                 self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_imports").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_rows").fetchone()[0], 0)
         db.execute("CREATE TRIGGER forced_dataset_failure BEFORE INSERT ON p3_dataset_rows BEGIN SELECT RAISE(ABORT,'forced import failure'); END")
         with self.assertRaisesRegex(sqlite3.IntegrityError, "forced import failure"):
-            p3_dataset.import_dataset(p3_dataset.DATA_DIR, db, p1.VAULT)
+            audit_datasets.import_dataset(audit_datasets.DATA_DIR, db, p1.VAULT)
         self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_imports").fetchone()[0], 0)
         self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_files").fetchone()[0], 0)
         self.assertEqual(db.execute("SELECT count(*) FROM p3_dataset_rows").fetchone()[0], 0)

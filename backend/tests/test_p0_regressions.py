@@ -10,7 +10,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from Pramaan.backend import app as p1
-from Pramaan.backend import p3, security
+from Pramaan.backend import audit_runs, security
+from Pramaan.backend.audit_rules import sanitize_dates
 
 
 def b64(raw: bytes) -> str:
@@ -87,12 +88,12 @@ class P0RegressionTests(unittest.TestCase):
     def test_clean_snapshot_results_are_unchanged_by_date_sanitizer(self):
         for number in range(3):
             self.sale(number)
-        db = p3.db_open()
+        db = audit_runs.db_open()
         try:
-            snapshot = p3.build_snapshot(db)
+            snapshot = audit_runs.build_snapshot(db)
         finally:
             db.close()
-        clean, findings = p3.sanitize_dates(snapshot)
+        clean, findings = sanitize_dates(snapshot)
         self.assertIs(clean, snapshot)
         self.assertEqual(findings, [])
 
@@ -156,7 +157,7 @@ class P0RegressionTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
 
     def test_unhandled_errors_return_generic_500(self):
-        with patch.object(p3, "build_snapshot", side_effect=RuntimeError("secret internal detail")):
+        with patch.object(audit_runs, "build_snapshot", side_effect=RuntimeError("secret internal detail")):
             response = self.client.post("/p3/audit-runs", headers=self.auditor_headers, json={"period_start": "2025-04-01", "period_end": "2026-03-31"})
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("secret", response.text)

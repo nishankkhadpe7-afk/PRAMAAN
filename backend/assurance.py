@@ -32,7 +32,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import app as p1, p3
+from . import app as p1, audit_runs
 
 router = APIRouter(prefix="/assurance", tags=["Statistical assurance"])
 
@@ -279,7 +279,7 @@ def _run(db, run_id: str):
 
 def _period_invoices(run) -> list[dict[str, Any]]:
     return [i for i in json.loads(run["snapshot_json"]).get("invoices", [])
-            if p3.readable_date(i.get("invoice_date")) and run["period_start"] <= str(i["invoice_date"])[:10] <= run["period_end"]]
+            if audit_runs.readable_date(i.get("invoice_date")) and run["period_start"] <= str(i["invoice_date"])[:10] <= run["period_end"]]
 
 
 def _plan_view(db, row) -> dict[str, Any]:
@@ -311,7 +311,7 @@ class MusPlanIn(BaseModel):
 def create_mus_plan(run_id: str, payload: MusPlanIn) -> dict[str, Any]:
     """Draw a monetary-unit sample from the run's frozen invoices. The same inputs always give the same sample."""
     tolerable, expected = _cents(payload.tolerable_misstatement, "tolerable_misstatement"), _cents(payload.expected_misstatement, "expected_misstatement")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         run = _run(db, run_id)
         try:
@@ -330,7 +330,7 @@ def create_mus_plan(run_id: str, payload: MusPlanIn) -> dict[str, Any]:
 
 @router.get("/runs/{run_id}/mus-plans")
 def list_mus_plans(run_id: str) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         _run(db, run_id)
         return {"run_id": run_id, "plans": [_plan_view(db, r) for r in db.execute("SELECT * FROM assurance_mus_plans WHERE run_id=? ORDER BY created_at, plan_id", (run_id,))]}
@@ -356,7 +356,7 @@ def record_mus_results(plan_id: str, payload: MusResultsIn) -> dict[str, Any]:
     caller = _caller()
     if caller.get("role") != "auditor" or not caller.get("human") or caller.get("channel") == "mcp":
         raise HTTPException(403, "human review capability required")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT * FROM assurance_mus_plans WHERE plan_id=?", (plan_id,)).fetchone()
         if not row:
@@ -388,7 +388,7 @@ def anomaly_screen(run_id: str, reference_run_id: str, alpha: float = 0.1) -> di
     as ordinary, with the expected share of false alarms held at or below alpha."""
     if not 0.01 <= alpha <= 0.5:
         raise HTTPException(422, "alpha must be between 0.01 and 0.5")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         run, reference = _run(db, run_id), _run(db, reference_run_id)
         latest: dict[str, str] = {}

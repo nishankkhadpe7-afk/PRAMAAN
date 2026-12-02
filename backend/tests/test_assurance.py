@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, assurance as a, p3, security
+from Pramaan.backend import app as p1, assurance as a, audit_runs, security
 
 
 class MusMathTests(unittest.TestCase):
@@ -107,7 +107,7 @@ class AssuranceApiTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("agent-auditor", "auditor"), "human": security.issue("human-reviewer", "auditor", human=True)}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         run = self.request("POST", "/p3/audit-runs", json={"period_start": "2025-04-01", "period_end": "2026-03-31", "sampling_seed": "assurance-seed-2026"})
         self.assertEqual(run.status_code, 200, run.text)
         self.run_id = run.json()["run_id"]

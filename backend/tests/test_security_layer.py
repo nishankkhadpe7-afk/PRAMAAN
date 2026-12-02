@@ -1,7 +1,7 @@
 """Tests for the MCP egress DLP layer and the T13 signed-QR crypto adapter."""
 import unittest
 
-from Pramaan.backend import mcp_dlp, p3_crypto
+from Pramaan.backend import mcp_dlp, audit_crypto
 
 
 class EgressDlpTests(unittest.TestCase):
@@ -64,10 +64,10 @@ class T13AdapterTests(unittest.TestCase):
 
     def _env(self, **overrides):
         payload = {**self.BOOK, **overrides}
-        return p3_crypto.sign_envelope(payload)
+        return audit_crypto.sign_envelope(payload)
 
     def test_valid_demo_signature_and_fields_match(self):
-        r = p3_crypto.verify_einvoice(self._env(), p3_crypto.DEMO_IRP_PUBLIC_KEY_B64, p3_crypto.DEMO_IRP_KEY_ID,
+        r = audit_crypto.verify_einvoice(self._env(), audit_crypto.DEMO_IRP_PUBLIC_KEY_B64, audit_crypto.DEMO_IRP_KEY_ID,
                                       "DEMO_IRP_TEST_ONLY", self.BOOK, "2025-04-10", "2025-04-10", 0)
         self.assertEqual(r["state"], "GOVERNMENT_REGISTERED_DEMO")
         self.assertTrue(r["signature_valid"])
@@ -78,34 +78,34 @@ class T13AdapterTests(unittest.TestCase):
     def test_tampered_envelope_fails_signature(self):
         env = self._env()
         tampered = ("A" if env[0] != "A" else "B") + env[1:]
-        r = p3_crypto.verify_einvoice(tampered, p3_crypto.DEMO_IRP_PUBLIC_KEY_B64, p3_crypto.DEMO_IRP_KEY_ID,
+        r = audit_crypto.verify_einvoice(tampered, audit_crypto.DEMO_IRP_PUBLIC_KEY_B64, audit_crypto.DEMO_IRP_KEY_ID,
                                       "DEMO_IRP_TEST_ONLY", self.BOOK, "2025-04-10", "2025-04-10", 0)
         self.assertEqual(r["state"], "INCONSISTENT")
         self.assertFalse(r["signature_valid"])
 
     def test_valid_signature_but_books_disagree(self):
-        r = p3_crypto.verify_einvoice(self._env(gross_cents=9999999), p3_crypto.DEMO_IRP_PUBLIC_KEY_B64,
-                                      p3_crypto.DEMO_IRP_KEY_ID, "DEMO_IRP_TEST_ONLY", self.BOOK, "2025-04-10", "2025-04-10", 0)
+        r = audit_crypto.verify_einvoice(self._env(gross_cents=9999999), audit_crypto.DEMO_IRP_PUBLIC_KEY_B64,
+                                      audit_crypto.DEMO_IRP_KEY_ID, "DEMO_IRP_TEST_ONLY", self.BOOK, "2025-04-10", "2025-04-10", 0)
         self.assertEqual(r["state"], "INCONSISTENT")
         self.assertTrue(r["signature_valid"])
         self.assertIn("gross_cents", r["field_mismatches"])
 
     def test_registration_timing_risk_flag(self):
-        r = p3_crypto.verify_einvoice(self._env(), p3_crypto.DEMO_IRP_PUBLIC_KEY_B64, p3_crypto.DEMO_IRP_KEY_ID,
+        r = audit_crypto.verify_einvoice(self._env(), audit_crypto.DEMO_IRP_PUBLIC_KEY_B64, audit_crypto.DEMO_IRP_KEY_ID,
                                       "DEMO_IRP_TEST_ONLY", self.BOOK, "2025-05-01", "2025-04-10", 0)
         self.assertTrue(r["registration_timing_risk"])
         self.assertEqual(r["registration_timing_days"], 21)
 
     def test_official_key_classification_marks_externally_verified(self):
-        r = p3_crypto.verify_einvoice(self._env(), p3_crypto.DEMO_IRP_PUBLIC_KEY_B64, "official-irp-key",
+        r = audit_crypto.verify_einvoice(self._env(), audit_crypto.DEMO_IRP_PUBLIC_KEY_B64, "official-irp-key",
                                       "OFFICIAL_IRP", self.BOOK, "2025-04-10", "2025-04-10", 0)
         self.assertEqual(r["state"], "GOVERNMENT_REGISTERED")
         self.assertTrue(r["externally_verified"])
         self.assertTrue(r["government_registered"])
 
     def test_missing_payload_and_missing_key(self):
-        self.assertEqual(p3_crypto.verify_einvoice("", p3_crypto.DEMO_IRP_PUBLIC_KEY_B64, "k", "DEMO_IRP_TEST_ONLY", self.BOOK, None, None)["state"], "UNVERIFIED")
-        self.assertEqual(p3_crypto.verify_einvoice(self._env(), "", "k", "DEMO_IRP_TEST_ONLY", self.BOOK, None, None)["state"], "UNAVAILABLE")
+        self.assertEqual(audit_crypto.verify_einvoice("", audit_crypto.DEMO_IRP_PUBLIC_KEY_B64, "k", "DEMO_IRP_TEST_ONLY", self.BOOK, None, None)["state"], "UNVERIFIED")
+        self.assertEqual(audit_crypto.verify_einvoice(self._env(), "", "k", "DEMO_IRP_TEST_ONLY", self.BOOK, None, None)["state"], "UNAVAILABLE")
 
 
 if __name__ == "__main__":

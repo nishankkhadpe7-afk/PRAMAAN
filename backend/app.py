@@ -521,21 +521,21 @@ def export_workpaper(run_id: str) -> Response:
 
 
 # P2 routes are isolated in their own module; P1 handlers and contracts remain unchanged.
-from .p2 import router as p2_router
+from .sales_records import router as p2_router
 
 app.include_router(p2_router)
 
 # P3 audit/sampling/evidence workflow is additive; P1/P2 route implementations stay frozen.
-from .p3 import router as p3_router
+from .audit_runs import router as p3_router
 
 app.include_router(p3_router)
 
 from .security import SecurityMiddleware, event_actor
-from .p4 import router as p4_router
+from .audit_integrity import router as p4_router
 app.include_router(p4_router)
-from .p5 import router as p5_router
+from .workpapers import router as p5_router
 app.include_router(p5_router)
-from .p6_agent import router as p6_router
+from .investigation_agent import router as p6_router
 app.include_router(p6_router)
 from .assurance import router as assurance_router
 app.include_router(assurance_router)

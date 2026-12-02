@@ -20,14 +20,16 @@ import sqlite3
 import time
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
 from typing import Any, Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import app as p1, p3, p5
+from . import app as p1, audit_runs, workpapers
 from .bank_evidence import credit_rows, overlapping_rows
+from .investigation_results import (
+    _cents, allowed_amounts, decide_outcome, detect_conflicts, deterministic_summary, invented_amounts, rupees,
+)
 from .party_match import compare as compare_parties
 from .upload_safety import UploadSafetyError, decode_base64
 
@@ -36,7 +38,7 @@ router = APIRouter(prefix="/p6")
 PROMPT_VERSION = "investigate-v2"
 MAX_STEPS = 10
 DEFAULT_WINDOW_DAYS = 45
-AGENT_DOCUMENTS = list(p3.REQUESTABLE_DOCUMENTS)
+AGENT_DOCUMENTS = list(audit_runs.REQUESTABLE_DOCUMENTS)
 STATUSES = ("explained", "unexplained", "conflict", "needs_confirmation", "budget_exhausted")
 BANK_COLUMNS = ("date", "amount", "direction", "narration", "reference", "balance")
 
@@ -74,24 +76,6 @@ def _caller() -> dict[str, Any] | None:
 def _subject() -> str:
     caller = _caller()
     return caller["subject"] if caller else "offline-admin"
-
-
-def _cents(value: str, label: str) -> int:
-    try:
-        amount = Decimal(str(value).replace(",", "").strip())
-    except InvalidOperation as exc:
-        raise ValueError(f"{label} is not a number") from exc
-    if not amount.is_finite() or amount.as_tuple().exponent < -2:
-        raise ValueError(f"{label} must have at most two decimals")
-    return int(amount * 100)
-
-
-def rupees(cents: int | None) -> str | None:
-    if cents is None:
-        return None
-    sign = "-" if cents < 0 else ""
-    whole, paise = divmod(abs(int(cents)), 100)
-    return f"{sign}{whole}.{paise:02d}"
 
 
 def party_ref(name: str | None) -> str | None:
@@ -269,7 +253,7 @@ def upload_bank_statement(payload: BankStatementIn) -> dict[str, Any]:
     report["balance_check"] = check_balances(rows, opening)
     report["repeated_rows"] = duplicate_rows(rows)[:50]
     sha = p1.digest(source)
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         # Check-then-insert runs inside one write transaction, so two uploads of the same file at the
         # same moment cannot both pass the duplicate check.
@@ -303,7 +287,7 @@ def upload_bank_statement(payload: BankStatementIn) -> dict[str, Any]:
 
 @router.get("/bank-statements")
 def list_bank_statements() -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return {"statements": [dict(r) for r in db.execute("SELECT statement_id,sha256,period,row_count,uploaded_by FROM p6_bank_statements ORDER BY rowid")]}
     finally:
@@ -314,12 +298,12 @@ def list_bank_statements() -> dict[str, Any]:
 
 def _run_context(db: sqlite3.Connection, run_id: str) -> dict[str, Any]:
     try:
-        _, snapshot, result, _ = p5.stored_run(db, run_id)
+        _, snapshot, result, _ = workpapers.stored_run(db, run_id)
     except HTTPException:
         raise
-    details = p3.run_details(db, run_id, result["period_start"], result["period_end"])
-    register = p3.selected_register(snapshot, details["selected_upload_id"]) or {"rows": [], "reconciliations": []}
-    findings = p5.audit_findings(snapshot, result, register)
+    details = audit_runs.run_details(db, run_id, result["period_start"], result["period_end"])
+    register = audit_runs.selected_register(snapshot, details["selected_upload_id"]) or {"rows": [], "reconciliations": []}
+    findings = workpapers.audit_findings(snapshot, result, register)
     return {"run_id": run_id, "snapshot": snapshot, "result": result, "register": register,
             "findings": {f["finding_id"]: f for f in findings}, "snapshot_hash": result["snapshot_hash"]}
 
@@ -510,7 +494,7 @@ def create_proposal(db, ctx, invoice_id: str, documents: list[str], reason: str,
 
 @router.post("/runs/{run_id}/actions")
 def propose_agent_action(run_id: str, payload: ActionIn) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         ctx = _run_context(db, run_id)
         out = create_proposal(db, ctx, payload.invoice_id, payload.documents, payload.reason, payload.investigation_id)
@@ -529,7 +513,7 @@ def _action_view(row: sqlite3.Row) -> dict[str, Any]:
 
 @router.get("/runs/{run_id}/actions")
 def list_agent_actions(run_id: str) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return {"run_id": run_id, "actions": [_action_view(r) for r in db.execute("SELECT * FROM p6_actions WHERE run_id=? ORDER BY proposed_at, action_id", (run_id,))]}
     finally:
@@ -542,7 +526,7 @@ def _decide(action_id: str, payload: DecisionIn, confirm: bool) -> dict[str, Any
         raise HTTPException(403, "human reviewer confirmation required")
     if not confirm and not payload.reason.strip():
         raise HTTPException(422, "a reason is required to reject")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM p6_actions WHERE action_id=?", (action_id,)).fetchone()
@@ -559,9 +543,9 @@ def _decide(action_id: str, payload: DecisionIn, confirm: bool) -> dict[str, Any
             if db.execute("SELECT 1 FROM p3_evidence_requests WHERE request_id=?", (request_id,)).fetchone():
                 raise HTTPException(409, "evidence request already exists")
             # UI-03/UI-11: start from documents already held, and keep the reason for the client to read.
-            held = p3.received_documents(db, "invoice", body["invoice_id"], body["documents"])
+            held = audit_runs.received_documents(db, "invoice", body["invoice_id"], body["documents"])
             db.execute("INSERT INTO p3_evidence_requests VALUES(?,?,?,?,?,?,?,?)",
-                       (request_id, body["run_id"], "agent_followup", body["invoice_id"], "invoice", p1.canonical(body["documents"]).decode(), p1.canonical(held).decode(), p3.request_status(body["documents"], held)))
+                       (request_id, body["run_id"], "agent_followup", body["invoice_id"], "invoice", p1.canonical(body["documents"]).decode(), p1.canonical(held).decode(), audit_runs.request_status(body["documents"], held)))
             db.execute("INSERT INTO p3_request_reasons VALUES(?,?,?,?)", (request_id, body["reason"] or "Follow-up requested during investigation.", caller["subject"], _now()))
             result = {"request_id": request_id}
         db.execute("UPDATE p6_actions SET status=?, decided_by=?, decided_at=?, decision_reason=?, result_json=? WHERE action_id=?",
@@ -585,122 +569,6 @@ def confirm_agent_action(action_id: str, payload: DecisionIn) -> dict[str, Any]:
 @router.post("/actions/{action_id}/reject")
 def reject_agent_action(action_id: str, payload: DecisionIn) -> dict[str, Any]:
     return _decide(action_id, payload, False)
-
-
-# ---------------------------------------------------------------- F3: conflicts and outcome (deterministic)
-
-def detect_conflicts(observations: dict[str, Any]) -> list[dict[str, Any]]:
-    conflicts = []
-    sources = observations.get("get_invoice_sources")
-    bank = observations.get("match_bank_transactions")
-    if sources and sources["register_amounts_disagree"]:
-        conflicts.append({"type": "register_rows_disagree", "detail": "Two register rows for this bill carry different amounts.",
-                          "records": [{"source": "register", **r} for r in sources["register_rows"]]})
-    if bank and bank["match_status"] == "tie":
-        conflicts.append({"type": "bank_match_tie", "detail": "More than one bank transaction fits equally well; the agent does not choose.",
-                          "records": [{"source": "bank", "statement_id": c["statement_id"], "row_no": c["row_no"], "amount": c["amount"], "txn_date": c["txn_date"]} for c in bank["_matched"]]})
-    if bank and bank["match_status"] in {"exact", "split", "partial"}:
-        uncertain = [c for c in bank["_matched"] if c["party_band"] == "possible_match" and not c["reference_matches_bill"]]
-        if uncertain:
-            conflicts.append({"type": "party_possible_match", "detail": "The payer name only possibly matches the customer and the reference does not name the bill.",
-                              "records": [{"source": "bank", "statement_id": c["statement_id"], "row_no": c["row_no"], "party_score": c["party_score"]} for c in uncertain]})
-    if sources and bank and sources["_cents"]["variance"]:
-        system, register = sources["_cents"]["system"], sources["_cents"]["register"][0]
-        received = bank["_cents"]["received"]
-        if bank["match_status"] in {"exact", "split"} and received not in {system, register}:
-            pass  # cannot happen: exact/split equal the system amount by construction
-        corroborates = {"system": received == system, "register": received == register} if bank["match_status"] in {"exact", "split", "partial"} else {"system": False, "register": False}
-        if corroborates["system"] == corroborates["register"]:
-            conflicts.append({"type": "register_vs_system", "detail": "The sales register and the invoice disagree, and the bank does not independently support either amount.",
-                              "records": [{"source": "invoice", "amount": sources["system_gross"]}, {"source": "register", "amount": rupees(register)},
-                                          {"source": "bank", "amount": bank["received"], "match_status": bank["match_status"]}]})
-    return conflicts
-
-
-def decide_outcome(observations: dict[str, Any], conflicts: list[dict[str, Any]], proposals: list[str], finished: bool) -> dict[str, Any]:
-    sources, bank = observations.get("get_invoice_sources"), observations.get("match_bank_transactions")
-    variance = sources["_cents"]["variance"] if sources else None
-    gap = None
-    if conflicts:
-        status = "conflict"
-    elif not finished and not (sources and bank):
-        status = "budget_exhausted"
-    elif sources and bank and not variance and bank["match_status"] in {"exact", "split"}:
-        status = "explained"
-    else:
-        status = "unexplained"
-        if sources and variance:
-            gap = abs(variance)
-        elif bank:
-            gap = bank["_cents"]["target"] - bank["_cents"]["received"]
-    if status == "unexplained" and proposals:
-        status = "needs_confirmation"
-    return {"status": status, "unexplained_amount": rupees(gap) if gap else None}
-
-
-# ---------------------------------------------------------------- narrative validation
-
-_AMOUNT = re.compile(r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|\b([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]{4,}(?:\.[0-9]{1,2})?)\b", re.I)
-
-
-def allowed_amounts(observations: dict[str, Any], extra: list[int]) -> set[int]:
-    seen: set[int] = set(int(x) for x in extra if x is not None)
-    def walk(value):
-        if isinstance(value, dict):
-            for k, v in value.items():
-                if k in {"_refs", "_matched"}:
-                    continue
-                walk(v)
-        elif isinstance(value, list):
-            for v in value:
-                walk(v)
-        elif isinstance(value, str) and re.fullmatch(r"-?[0-9]+\.[0-9]{2}", value):
-            seen.add(abs(_cents(value, "amount")))
-        elif isinstance(value, int) and not isinstance(value, bool):
-            seen.add(abs(value))
-    walk(observations)
-    return seen
-
-
-def invented_amounts(text: str, allowed: set[int]) -> list[str]:
-    bad = []
-    for match in _AMOUNT.finditer(text or ""):
-        raw = match.group(1) or match.group(2)
-        try:
-            cents = abs(_cents(raw, "amount"))
-        except ValueError:
-            continue
-        if cents not in allowed:
-            # Plain integers like years or bill numbers are only flagged when written as money.
-            if match.group(1) or "," in raw or "." in raw:
-                bad.append(raw)
-    return bad
-
-
-def deterministic_summary(observations: dict[str, Any], outcome: dict[str, Any], conflicts: list[dict[str, Any]]) -> str:
-    sources, bank = observations.get("get_invoice_sources"), observations.get("match_bank_transactions")
-    parts = []
-    if sources:
-        parts.append(f"Invoice {sources['bill_no']} records gross INR {sources['system_gross']}.")
-        if sources["register_vs_system_variance"]:
-            parts.append(f"The sales register differs by INR {sources['register_vs_system_variance']}.")
-        elif sources["register_agrees_with_invoice"]:
-            parts.append("The sales register agrees with the invoice.")
-    if bank and not bank["statements_searched"]:
-        parts.append("No bank statement has been uploaded, so the payment could not be checked.")
-    elif bank:
-        parts.append({"exact": f"One bank credit of INR {bank['received']} matches the invoice amount.",
-                      "split": f"Two bank credits sum to INR {bank['received']}, the invoice amount.",
-                      "partial": f"Linked bank credits total INR {bank['received']}; INR {bank['unmatched_remainder']} is not traced to a payment.",
-                      "tie": "Several bank credits fit equally well.",
-                      "none": "No linked bank credit was found in the window."}[bank["match_status"]])
-    if conflicts:
-        parts.append("Sources conflict; escalated to the auditor without choosing between them.")
-    elif outcome["status"] in {"unexplained", "needs_confirmation"}:
-        parts.append("The difference remains unexplained; this is a review lead, not a conclusion.")
-    elif outcome["status"] == "explained":
-        parts.append("The sale is traced to a matching payment; the auditor still records the decision.")
-    return " ".join(parts)
 
 
 # ---------------------------------------------------------------- the investigation loop
@@ -999,7 +867,7 @@ async def run_investigation(run_id: str, finding_id: str | None, planner: str = 
         cfg = cfg or agent_llm.config()
         if not agent_llm.provider_chain(cfg):
             raise HTTPException(409, "No LLM API key is configured, so the AI planner is unavailable. Set GEMINI_API_KEY, OPENAI_API_KEY or GROQ_API_KEY in .env, or run the deterministic baseline planner.")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     requested_finding = finding_id
     try:
         ctx = _run_context(db, run_id)
@@ -1049,7 +917,7 @@ async def investigate_finding(run_id: str, payload: InvestigateIn) -> dict[str, 
 
 @router.get("/runs/{run_id}/investigations")
 def list_investigations(run_id: str, finding_id: str | None = None) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         sql, args = "SELECT investigation_id, finding_id, invoice_id, status, planner, model, created_at, report_hash FROM p6_investigations WHERE run_id=?", [run_id]
         if finding_id:
@@ -1061,7 +929,7 @@ def list_investigations(run_id: str, finding_id: str | None = None) -> dict[str,
 
 @router.get("/investigations/{investigation_id}")
 def get_investigation(investigation_id: str) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT report_json, report_hash FROM p6_investigations WHERE investigation_id=?", (investigation_id,)).fetchone()
         if not row:
@@ -1088,7 +956,7 @@ class PartyMatchIn(BaseModel):
 
 @router.post("/runs/{run_id}/match/bank")
 def match_bank_transactions(run_id: str, payload: BankMatchIn) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return _public(tool_match_bank_transactions(db, _run_context(db, run_id), payload.invoice_id, payload.date_window_days))
     finally:
@@ -1097,7 +965,7 @@ def match_bank_transactions(run_id: str, payload: BankMatchIn) -> dict[str, Any]
 
 @router.post("/runs/{run_id}/match/party")
 def match_party(run_id: str, payload: PartyMatchIn) -> dict[str, Any]:
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return _public(tool_match_party(db, _run_context(db, run_id), payload.invoice_id, payload.statement_id, payload.row_no))
     finally:

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, p3, security, transparency as t
+from Pramaan.backend import app as p1, audit_runs, security, transparency as t
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -47,7 +47,7 @@ class LogEndpointTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("agent-auditor", "auditor")}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
 
     def tearDown(self):
         self.client.close()

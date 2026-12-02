@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
-from . import app as p1, explain, p3, p5
+from . import app as p1, explain, audit_runs, workpapers
 from .mcp_dlp import DeniedByPolicy, apply_egress_policy
-from .p4 import record_egress_report
+from .audit_integrity import record_egress_report
 from .security import identity
 
 router = APIRouter(prefix="/ui", tags=["Prototype workspace views"])
@@ -21,11 +21,11 @@ router = APIRouter(prefix="/ui", tags=["Prototype workspace views"])
 
 @router.get("/audit-setup")
 def web_audit_setup():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
-        snapshot = p3.build_snapshot(db, include_bank=False)
+        snapshot = audit_runs.build_snapshot(db, include_bank=False)
         # B4: only calendar-valid dates define the default period (string order is not date order).
-        dates = sorted(i["invoice_date"] for i in snapshot["invoices"] if p3.readable_date(i.get("invoice_date")))
+        dates = sorted(i["invoice_date"] for i in snapshot["invoices"] if audit_runs.readable_date(i.get("invoice_date")))
         latest = db.execute("SELECT period_start,period_end FROM p3_audit_runs ORDER BY rowid DESC LIMIT 1").fetchone()
         registers = snapshot.get("register_uploads", [])
         return {"invoice_count": len(snapshot["invoices"]), "unreadable_date_count": len(snapshot["invoices"]) - len(dates), "register_count": len(registers),
@@ -90,7 +90,7 @@ def assistant_digest(db, run_id, snapshot, result, register, findings, audit_nam
     """
     from collections import Counter
     ctx = explain.Context(snapshot, result, register)
-    reviews = p5.latest_reviews(db, run_id)
+    reviews = workpapers.latest_reviews(db, run_id)
     by_test = Counter(f["test_id"] for f in findings)
     tiers = Counter(SIGNAL_TIER.get(f["state"], "needs review") for f in findings)
     ranked = sorted(findings, key=lambda f: (TIER_ORDER[SIGNAL_TIER.get(f["state"], "needs review")], f["test_id"], str(f["object_ref"])))
@@ -179,7 +179,7 @@ def assistant_digest(db, run_id, snapshot, result, register, findings, audit_nam
 
 
 def explain_test_name(test_id):
-    from .p5_exports import TEST_NAMES
+    from .workpaper_exports import TEST_NAMES
     return TEST_NAMES.get(test_id, test_id)
 
 
@@ -189,7 +189,7 @@ class AssistantQuestion(BaseModel):
 
 @router.get("/business")
 def web_business():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         customers = [dict(r) for r in db.execute("SELECT * FROM p2_customers ORDER BY customer_id")]
         invoices = [dict(r) for r in db.execute("""SELECT i.*,o.customer_id,o.order_date,c.name customer_name,
@@ -217,7 +217,7 @@ def web_business():
 
 @router.get("/registers")
 def web_registers():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         registers = [dict(r) for r in db.execute("SELECT * FROM p2_register_uploads ORDER BY rowid DESC")]
         caller = identity.get()
@@ -233,14 +233,14 @@ def web_registers():
 
 @router.get("/inbox")
 def web_inbox():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         names = {row["run_id"]: row["audit_name"] for row in db.execute("SELECT run_id,audit_name FROM p3_audit_labels")}
         requests = []
         # What was read from uploaded invoice PDFs, shown back to the client (no audit comparison here).
         reads = {r["evidence_id"]: json.loads(r["read_json"]) for r in db.execute("SELECT evidence_id,read_json FROM p3_document_reads")}
-        versions = p3.evidence_versions(db)  # corrected files and the ones they replaced
-        reasons = p3.request_reasons(db)  # why a follow-up request was raised
+        versions = audit_runs.evidence_versions(db)  # corrected files and the ones they replaced
+        reasons = audit_runs.request_reasons(db)  # why a follow-up request was raised
         for row in db.execute("SELECT * FROM p3_evidence_requests ORDER BY rowid DESC"):
             item = {**dict(row), **reasons.get(row["request_id"], {})}
             item["audit_name"] = names.get(item["run_id"], "Revenue audit")
@@ -274,7 +274,7 @@ def web_inbox():
 
 @router.get("/runs")
 def web_runs():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         runs = []
         for row in db.execute("SELECT run_id,snapshot_hash,ruleset_version,sampler_version,sampling_seed,period_start,period_end,result_json,snapshot_json,rerun_of FROM p3_audit_runs ORDER BY rowid DESC"):
@@ -282,10 +282,10 @@ def web_runs():
             result = json.loads(item.pop("result_json"))
             snapshot = json.loads(item.pop("snapshot_json"))
             registers = snapshot.get("register_uploads", [])
-            details = p3.run_details(db, item["run_id"], item["period_start"], item["period_end"])
+            details = audit_runs.run_details(db, item["run_id"], item["period_start"], item["period_end"])
             item["audit_name"] = details["audit_name"]
-            register = p3.selected_register(snapshot, details["selected_upload_id"])
-            findings = p5.audit_findings(snapshot, result, register)
+            register = audit_runs.selected_register(snapshot, details["selected_upload_id"])
+            findings = workpapers.audit_findings(snapshot, result, register)
             item.update(finding_count=len(findings), audit_finding_count=len(result["findings"]),
                         reconciliation_finding_count=len(findings) - len(result["findings"]),
                         selected_upload_id=register.get("upload_id") if register else None,
@@ -315,12 +315,12 @@ async def web_run_assistant(run_id: str, payload: AssistantQuestion):
     caller = identity.get()
     if not caller or caller["role"] != "auditor":
         raise HTTPException(403, "auditor credential required")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
-        _, snapshot, saved_result, _ = p5.stored_run(db, run_id)
-        details = p3.run_details(db, run_id, saved_result["period_start"], saved_result["period_end"])
-        register = p3.selected_register(snapshot, details["selected_upload_id"]) or {"rows": [], "reconciliations": []}
-        findings = p5.audit_findings(snapshot, saved_result, register)
+        _, snapshot, saved_result, _ = workpapers.stored_run(db, run_id)
+        details = audit_runs.run_details(db, run_id, saved_result["period_start"], saved_result["period_end"])
+        register = audit_runs.selected_register(snapshot, details["selected_upload_id"]) or {"rows": [], "reconciliations": []}
+        findings = workpapers.audit_findings(snapshot, saved_result, register)
         digest = assistant_digest(db, run_id, snapshot, saved_result, register, findings, details["audit_name"], payload.question)
         summary = {"invoice_records": len(snapshot["invoices"]),
                    "audit_observations": len(saved_result["findings"]),
@@ -398,26 +398,26 @@ def _frozen_context(db, run_id: str, wanted_upload: str | None) -> dict:
     (database, run, upload) and reused; review decisions and proposals are added per request."""
     # The engine fingerprint is part of the key: a changed engine must rebuild, which re-runs the
     # reproduction check inside stored_run instead of serving results made by the old engine.
-    key = (str(p1.DB_PATH), run_id, wanted_upload, p3.ENGINE_FINGERPRINT)
+    key = (str(p1.DB_PATH), run_id, wanted_upload, audit_runs.ENGINE_FINGERPRINT)
     with _FROZEN_LOCK:
         if key in _FROZEN:
             _FROZEN.move_to_end(key)
             return _FROZEN[key]
-    run, snapshot, result, rules = p5.stored_run(db, run_id)
+    run, snapshot, result, rules = workpapers.stored_run(db, run_id)
     registers = snapshot.get("register_uploads", [])
-    register = p3.selected_register(snapshot, wanted_upload) or {"rows": [], "reconciliations": []}
-    index = p5.evidence_index(snapshot, register)
-    findings = p5.enrich(p5.audit_findings(snapshot, result, register), run, snapshot, result, index)
+    register = audit_runs.selected_register(snapshot, wanted_upload) or {"rows": [], "reconciliations": []}
+    index = workpapers.evidence_index(snapshot, register)
+    findings = workpapers.enrich(workpapers.audit_findings(snapshot, result, register), run, snapshot, result, index)
     ctx = explain.Context(snapshot, result, register)
     for finding in findings:
         finding["observation"] = explain.explain_finding(finding, ctx)  # explanations do not depend on reviews
-    comparisons = p5.selected_reconciliations(register)
+    comparisons = workpapers.selected_reconciliations(register)
     frozen = {"index": index, "findings": findings, "fields": {
         "snapshot_hash": run["snapshot_hash"], "result": result, "ruleset": rules,
         # Explanations sit beside the frozen result so the stored result is returned unchanged.
         "sample_explanations": {f"{item['sheet']}:{item['object_ref']}": explain.explain_sample(item, ctx) for item in result["sample_items"]},
         "exposure": explain.exposure(findings, ctx),
-        "reconciliation_rule": comparisons[-1].get("rule", p5.T00_RULE) if comparisons else None,
+        "reconciliation_rule": comparisons[-1].get("rule", workpapers.T00_RULE) if comparisons else None,
         "invoices": snapshot["invoices"], "credit_notes": snapshot["credit_notes"],
         "registers": [{k: r[k] for k in ("upload_id", "sha256", "period", "row_count", "source_integrity")} for r in registers],
         "selected_upload_id": register.get("upload_id"), "dataset_manifest": snapshot.get("dataset_manifest")}}
@@ -430,14 +430,14 @@ def _frozen_context(db, run_id: str, wanted_upload: str | None) -> dict:
 
 @router.get("/runs/{run_id}/context")
 def web_run_context(run_id: str, upload_id: str | None = None, sale_id: str | None = None):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         period = db.execute("SELECT period_start, period_end FROM p3_audit_runs WHERE run_id=?", (run_id,)).fetchone()
         if not period:
             raise HTTPException(404, "audit run not found")
-        details = p3.run_details(db, run_id, period["period_start"], period["period_end"])
+        details = audit_runs.run_details(db, run_id, period["period_start"], period["period_end"])
         frozen = _frozen_context(db, run_id, upload_id or details["selected_upload_id"])
-        reviews = p5.latest_reviews(db, run_id)
+        reviews = workpapers.latest_reviews(db, run_id)
         findings = [{**finding, "human_decision": reviews.get(finding["finding_id"])} for finding in frozen["findings"]]
         proposals = [json.loads(r[0]) for r in db.execute("SELECT proposal_json FROM p5_proposals WHERE run_id=? ORDER BY seq", (run_id,))]
         payload = {"run_id": run_id, "audit_name": details["audit_name"], **frozen["fields"], "findings": findings,
@@ -452,7 +452,7 @@ def web_run_context(run_id: str, upload_id: str | None = None, sale_id: str | No
 def web_run_proof(run_id: str, finding_id: str):
     """Proof chain and "How we know" for one finding, computed from the frozen run (no AI)."""
     from . import proof
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return proof.proof(db, run_id, finding_id)
     finally:
@@ -462,7 +462,7 @@ def web_run_proof(run_id: str, finding_id: str):
 @router.get("/runs/{run_id}/integrity")
 def web_run_integrity(run_id: str, upload_id: str | None = None):
     """Recompute every integrity property of one saved run, live, without writing anything."""
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT * FROM p3_audit_runs WHERE run_id=?", (run_id,)).fetchone()
         if not row:
@@ -477,7 +477,7 @@ def web_run_integrity(run_id: str, upload_id: str | None = None):
         rules_hash = p1.digest(p1.canonical(rules))
         check("rules", "Audit rules are unaltered", rules_hash == result["ruleset_hash"],
               f"Ruleset {row['ruleset_version']} re-hashed; {'matches' if rules_hash == result['ruleset_hash'] else 'DOES NOT match'} the hash recorded in the result.")
-        rebuilt, _, _ = p3.calculate(snapshot, row["period_start"], row["period_end"], row["sampling_seed"], rules, run_id)
+        rebuilt, _, _ = audit_runs.calculate(snapshot, row["period_start"], row["period_end"], row["sampling_seed"], rules, run_id)
         same = rebuilt == result
         check("reproduce", "Results reproduce exactly", same,
               f"Re-ran all tests and the sampler from the frozen inputs: {len(rebuilt['findings'])} findings and {len(rebuilt['sample_items'])} samples {'are identical to' if same else 'DIFFER from'} the saved result.")
@@ -511,22 +511,22 @@ def run_data_checks(db, run_id, row, snapshot, result, upload_id):
 
     def add(key, title, status, detail):
         checks.append({"key": key, "title": title, "status": status, "detail": detail, "scope": "This audit's data"})
-    details = p3.run_details(db, run_id, row["period_start"], row["period_end"])
-    register = p3.selected_register(snapshot, upload_id or details["selected_upload_id"]) or {"rows": [], "reconciliations": [], "upload_id": None}
-    findings = p5.audit_findings(snapshot, result, register)
+    details = audit_runs.run_details(db, run_id, row["period_start"], row["period_end"])
+    register = audit_runs.selected_register(snapshot, upload_id or details["selected_upload_id"]) or {"rows": [], "reconciliations": [], "upload_id": None}
+    findings = workpapers.audit_findings(snapshot, result, register)
     ctx = explain.Context(snapshot, result, register)
     if not register.get("upload_id"):
         add("reconcile", "Register reconciliation", "warn", "No register is selected, so the recorded sales were not compared with any client register.")
         add("readable", "Every register row could be read", "warn", "No register selected.")
     else:
-        t00 = Counter(f.get("category") for f in findings if f["test_id"] == "T00")
-        differences = t00.get("FIELD_DIFF", 0) + t00.get("REGISTER_ONLY", 0) + t00.get("SYSTEM_ONLY", 0) + t00.get("DUPLICATE_ROW", 0)
+        register_reconciliation = Counter(f.get("category") for f in findings if f["test_id"] == "T00")
+        differences = register_reconciliation.get("FIELD_DIFF", 0) + register_reconciliation.get("REGISTER_ONLY", 0) + register_reconciliation.get("SYSTEM_ONLY", 0) + register_reconciliation.get("DUPLICATE_ROW", 0)
         if not register.get("reconciliations"):
             add("reconcile", "Register reconciles to recorded sales", "warn", "This register was never reconciled before the snapshot; its differences are unknown.")
         else:
             add("reconcile", "Register reconciles to recorded sales", "fail" if differences else "pass",
-                f"{differences} difference(s): {t00.get('FIELD_DIFF', 0)} changed values, {t00.get('REGISTER_ONLY', 0)} register entries with no sale, {t00.get('SYSTEM_ONLY', 0)} sales missing from the register" + (f", {t00['DUPLICATE_ROW']} repeated bill row(s)" if t00.get('DUPLICATE_ROW') else "") + "." if differences else f"All {len(register.get('rows', []))} register rows match the recorded sales.")
-        parse = t00.get("PARSE_REVIEW", 0)
+                f"{differences} difference(s): {t00.get('FIELD_DIFF', 0)} changed values, {t00.get('REGISTER_ONLY', 0)} register entries with no sale, {t00.get('SYSTEM_ONLY', 0)} sales missing from the register" + (f", {t00['DUPLICATE_ROW']} repeated bill row(s)" if register_reconciliation.get('DUPLICATE_ROW') else "") + "." if differences else f"All {len(register.get('rows', []))} register rows match the recorded sales.")
+        parse = register_reconciliation.get("PARSE_REVIEW", 0)
         add("readable", "Every register row could be read", "warn" if parse else "pass",
             f"{parse} row(s) have missing or unreadable values that could not be compared." if parse else f"All {len(register.get('rows', []))} rows were readable.")
     requests = list(db.execute("SELECT required_docs,uploaded_docs FROM p3_evidence_requests WHERE run_id=?", (run_id,)))
@@ -534,11 +534,11 @@ def run_data_checks(db, run_id, row, snapshot, result, upload_id):
     received = sum(len(json.loads(r["uploaded_docs"])) for r in requests)
     add("evidence", "Requested evidence received", "pass" if required and received >= required else "warn" if required else "pass",
         f"{received} of {required} requested documents received ({(received / required * 100) if required else 100:.0f}%)." if required else "No evidence was requested for this audit.")
-    current = p3.snapshot_like(db, snapshot)
+    current = audit_runs.snapshot_like(db, snapshot)
     changed = p1.digest(p1.canonical(current)) != row["snapshot_hash"]
     add("fresh", "Snapshot matches today's data", "warn" if changed else "pass",
         "Records, evidence or registers changed after this audit was frozen. The audit itself is unchanged; rerun it to test the current data." if changed else "No source data has changed since this audit was frozen.")
-    reviews = p5.latest_reviews(db, run_id)
+    reviews = workpapers.latest_reviews(db, run_id)
     open_reviews = sum(1 for f in findings if f["finding_id"] not in reviews)
     add("review", "Findings reviewed by a human", "pass" if not open_reviews else "warn",
         f"{len(findings) - open_reviews} of {len(findings)} findings have a human decision; {open_reviews} remain open." if findings else "There are no findings to review.")
@@ -551,7 +551,7 @@ def run_data_checks(db, run_id, row, snapshot, result, upload_id):
 
 @router.get("/events")
 def web_events():
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return {"events": [{"seq": r["seq"], "entry_hash": r["entry_hash"], **json.loads(r["event_json"])} for r in db.execute("SELECT seq,entry_hash,event_json FROM events ORDER BY seq DESC LIMIT 100")],
                 # H2: access decisions live in the append-only access_log, outside the hash chain.
@@ -569,7 +569,7 @@ def access_rows(db, decision=None, limit=100):
 def web_access_log(decision: str | None = None, limit: int = 100):
     if decision not in (None, "allowed", "denied"):
         raise HTTPException(422, "decision must be allowed or denied")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         return {"entries": access_rows(db, decision, max(1, min(limit, 500))), "chained": False,
                 "note": "Operational access decisions; business and audit actions are in the hash-chained event log."}
@@ -579,7 +579,7 @@ def web_access_log(decision: str | None = None, limit: int = 100):
 
 @router.get("/evidence/{evidence_id}/content")
 def web_evidence_content(evidence_id: str):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT sha256,content_type,document_type,object_id FROM p3_evidence WHERE evidence_id=?", (evidence_id,)).fetchone()
         if not row:

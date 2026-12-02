@@ -18,7 +18,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 # Preserve the documented entry-point import order.
-from . import app as p1, p3, security
+from . import app as p1, audit_runs, security
 
 DEMO_HOME = Path(__file__).resolve().parents[1] / ".demo"
 SEED = "pramaan-clean-demo-seed-2026"
@@ -55,7 +55,7 @@ def reset(name="runtime"):
     configure(root)
     credentials = {"client": security.issue("demo-client", "client_employee"), "auditor": security.issue("demo-auditor", "auditor"),
                    "human": security.issue("demo-human-reviewer", "auditor", human=True)}
-    p3.import_fixture_dataset()  # Existing validated importer; no ground truth/private keys.
+    audit_runs.import_fixture_dataset()  # Existing validated importer; no ground truth/private keys.
     with TestClient(p1.app) as client:
         call(client, credentials["client"], "POST", "/p2/customers", {"customer_id": "DEMO-CO", "name": "Fictional Manufacturing Pvt Ltd"})
         for n in range(1, 27):
@@ -68,9 +68,9 @@ def reset(name="runtime"):
             call(client, credentials["client"], "POST", "/p2/sales", sale)
         p1_source = json.loads((Path(__file__).parent / "sample_sale.json").read_text())
         call(client, credentials["client"], "POST", "/sales", p1_source)
-        db = p3.db_open()
+        db = audit_runs.db_open()
         try:
-            snapshot = p3.build_snapshot(db)
+            snapshot = audit_runs.build_snapshot(db)
         finally:
             db.close()
         output = io.StringIO(newline="")
@@ -214,10 +214,10 @@ def company(slug: str, name: str = "runtime") -> dict:
     root = data_path(name)
     credentials = json.loads((root / "session-credentials.json").read_text(encoding="utf-8"))
     configure(root)
-    from . import p3_dataset
-    db = p3.db_open()
+    from . import audit_datasets
+    db = audit_runs.db_open()
     try:
-        p3_dataset.import_endpoint(pack / "dataset", db, p1.VAULT)
+        audit_datasets.import_endpoint(pack / "dataset", db, p1.VAULT)
     finally:
         db.close()
     sales_rows = list(csv.DictReader((pack / "books" / "sales.csv").open(encoding="utf-8")))

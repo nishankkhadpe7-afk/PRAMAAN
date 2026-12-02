@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from . import app as p1, fixtures_agent, p6_agent, security
+from . import app as p1, fixtures_agent, investigation_agent, security
 
 CUSTOMERS = [("AGX-C1", "Sharma Traders (synthetic)"), ("AGX-C2", "Fictional Manufacturing Pvt Ltd (synthetic)"),
              ("AGX-C3", "Banyan Retail (synthetic)"), ("AGX-C4", "Aster Components (synthetic)")]
@@ -93,8 +93,8 @@ def seed_instance(directory: Path) -> dict:
         client = TestClient(p1.app)
         def request(method, path, role="auditor", **kwargs):
             return client.request(method, path, headers={"Authorization": "Bearer " + tokens[role]}, **kwargs)
-        from . import p3
-        p3.import_fixture_dataset()
+        from . import audit_runs
+        audit_runs.import_fixture_dataset()
         data = build_instance(request)
         client.close()
     finally:
@@ -132,8 +132,8 @@ def evaluate(planner: str = "baseline", poster=None, cfg=None, pace: float = 0.0
             client = TestClient(p1.app)
             def request(method, path, role="auditor", **kwargs):
                 return client.request(method, path, headers={"Authorization": "Bearer " + tokens[role]}, **kwargs)
-            from . import p3
-            p3.import_fixture_dataset()
+            from . import audit_runs
+            audit_runs.import_fixture_dataset()
             data = build_instance(request)
             rows = []
             for index, (invoice_id, label) in enumerate(sorted(data["labels"].items())):
@@ -143,7 +143,7 @@ def evaluate(planner: str = "baseline", poster=None, cfg=None, pace: float = 0.0
                     from .security import identity
                     marker = identity.set({"subject": "eval-auditor", "role": "auditor", "human": False, "channel": "api"})
                     try:
-                        return await p6_agent.run_investigation(data["run_id"], None, planner, poster=poster, cfg=cfg, invoice_id=invoice_id)
+                        return await investigation_agent.run_investigation(data["run_id"], None, planner, poster=poster, cfg=cfg, invoice_id=invoice_id)
                     finally:
                         identity.reset(marker)
                 for attempt in range(retries + 1):
@@ -166,7 +166,7 @@ def evaluate(planner: str = "baseline", poster=None, cfg=None, pace: float = 0.0
     model = ", ".join(sorted({m for r in rows for m in (r.get("models") or "").split(", ") if m})) or None if planner == "llm" else None
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(), "planner": "llm" if planner == "llm" else "deterministic-baseline",
-        "model": model, "prompt_version": p6_agent.PROMPT_VERSION, "fixture_seed": fixtures_agent.SEED,
+        "model": model, "prompt_version": investigation_agent.PROMPT_VERSION, "fixture_seed": fixtures_agent.SEED,
         "dataset": {"sale_lifecycles": SALE_COUNT, "planted_cases": n, "classification": fixtures_agent.CLASSIFICATION,
                     "distribution": dict(fixtures_agent.DISTRIBUTION), "bank_statement_sha256": data["fixture"]["bank_statement_sha256"]},
         "metrics": {

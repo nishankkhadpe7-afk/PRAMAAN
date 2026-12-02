@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, p3, security
+from Pramaan.backend import app as p1, audit_runs, security
 
 
 class WorkflowGapTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class WorkflowGapTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("agent-auditor", "auditor"), "human": security.issue("human-reviewer", "auditor", human=True)}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         self.assertEqual(self.request("POST", "/p2/customers", "client", json={"customer_id": "WG-C", "name": "Synthetic Client"}).status_code, 200)
         for number, date in ((1, "2026-03-30"), (2, "2026-04-02")):
             sale = {"order_id": f"WG-O{number}", "dispatch_id": f"WG-D{number}", "invoice_id": f"WG-I{number}", "journal_id": f"WG-J{number}", "customer_id": "WG-C", "order_date": date, "dispatch_date": date, "invoice_date": date, "bill_no": f"WG-B{number}", "net_amount": "100.00"}

@@ -5,7 +5,7 @@ against a labelled ground-truth file, and reports measured detection numbers plu
 a document-matching baseline. This is the evidence behind the pitch's claims.
 
 Honesty / separation: this evaluator is the ONLY module that reads the ground
-truth (evaluation_truth.json). The audit engine (p3.py et al.) never imports it,
+truth (evaluation_truth.json). The audit engine (audit_runs.py et al.) never imports it,
 so detection is by general rules, not by knowledge of which rows are planted.
 
 Run:  python -m Pramaan.backend.evaluate            # prints a Markdown report
@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from . import app as p1, p3, p3_dataset
+from . import app as p1, audit_runs, audit_datasets
 
 HARD_STATES = {"INCONSISTENT", "IMPOSSIBLE"}            # a hard conflict the engine asserts
 FLAG_STATES = HARD_STATES | {"REVIEW", "DISCLOSED_RELATED_PARTY", "GOVERNMENT_REGISTERED_DEMO", "GAP"}
@@ -49,13 +49,13 @@ def run_evaluation(period_start: str = "2025-04-01", period_end: str = "2025-06-
     truth = json.loads(TRUTH_PATH.read_text(encoding="utf-8"))
     root = Path(tempfile.mkdtemp(prefix="pramaan-eval-"))
     with patch.object(p1, "ROOT", root), patch.object(p1, "DB_PATH", root / "p1.sqlite3"), patch.object(p1, "VAULT", root / "vault"):
-        db = p3.db_open()
-        p3_dataset.import_dataset(p3_dataset.DATA_DIR, db, p1.VAULT)
+        db = audit_runs.db_open()
+        audit_datasets.import_dataset(audit_datasets.DATA_DIR, db, p1.VAULT)
         db.commit()
         db.close()
-        ruleset = p3.load_ruleset()
-        db = p3.db_open()
-        result, _, _ = p3.calculate(p3.build_snapshot(db), period_start, period_end, seed, ruleset, "EVAL")
+        ruleset = audit_runs.load_ruleset()
+        db = audit_runs.db_open()
+        result, _, _ = audit_runs.calculate(audit_runs.build_snapshot(db), period_start, period_end, seed, ruleset, "EVAL")
         db.close()
     findings = result["findings"]
 

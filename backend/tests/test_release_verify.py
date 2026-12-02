@@ -10,7 +10,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(manifest["evaluation"]["pramaan_caught_A"], manifest["evaluation"]["planted_total_X"])
         self.assertEqual(len(manifest["dataset_manifest_sha256"]), 64)
         self.assertEqual(len(manifest["manifest_sha256"]), 64)
-        self.assertIn("p3.py", manifest["implementation_sha256"])
+        self.assertIn("audit_runs.py", manifest["implementation_sha256"])
         self.assertTrue(any("Synthetic" in limit for limit in manifest["limitations"]))
         release_verify.require_quality(manifest)
 

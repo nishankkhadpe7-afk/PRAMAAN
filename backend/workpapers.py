@@ -15,9 +15,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ConfigDict
 
-from . import app as p1, p3
+from . import app as p1, audit_runs
 from .security import identity
-from .p5_checks import demo_signature, capacity_screen
+from .workpaper_checks import demo_signature, capacity_screen
 
 router = APIRouter(prefix="/p5", tags=["P5 workpapers and human review"])
 EXPORT_VERSION = "p5-ooxml-pdf-v1"
@@ -107,12 +107,12 @@ def stored_run(db, run_id):
         raise HTTPException(409, "snapshot or ruleset integrity failure")
     result_sha = p1.digest(row["result_json"].encode())
     cached = db.execute("SELECT 1 FROM p3_run_verifications WHERE run_id=? AND result_sha=? AND snapshot_hash=? AND engine=?",
-                        (run_id, result_sha, row["snapshot_hash"], p3.ENGINE_FINGERPRINT)).fetchone()
+                        (run_id, result_sha, row["snapshot_hash"], audit_runs.ENGINE_FINGERPRINT)).fetchone()
     if not cached:
-        rebuilt, _, _ = p3.calculate(snapshot, row["period_start"], row["period_end"], row["sampling_seed"], rules, run_id)
+        rebuilt, _, _ = audit_runs.calculate(snapshot, row["period_start"], row["period_end"], row["sampling_seed"], rules, run_id)
         if rebuilt != result:
             raise HTTPException(409, "persisted audit result fails reproduction")
-        db.execute("INSERT OR IGNORE INTO p3_run_verifications VALUES(?,?,?,?,?)", (run_id, result_sha, row["snapshot_hash"], p3.ENGINE_FINGERPRINT, datetime.now(timezone.utc).isoformat()))
+        db.execute("INSERT OR IGNORE INTO p3_run_verifications VALUES(?,?,?,?,?)", (run_id, result_sha, row["snapshot_hash"], audit_runs.ENGINE_FINGERPRINT, datetime.now(timezone.utc).isoformat()))
         if not db.in_transaction or db.isolation_level is not None:
             db.commit()
     return dict(row), snapshot, result, rules
@@ -271,7 +271,7 @@ class ReviewIn(BaseModel):
 
 @router.get("/runs/{run_id}/reviews")
 def get_review_queue(run_id: str):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         _, _, result, findings = reviewable(db, run_id)
         reviews = latest_reviews(db, run_id)
@@ -332,7 +332,7 @@ def persist_bulk(run_id, payload, proposal):
     ids = [item.finding_id for item in payload.items]
     if len(set(ids)) != len(ids):
         raise HTTPException(422, "a finding is listed more than once")
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         _, _, _, findings = reviewable(db, run_id)
         subject = identity.get()["subject"]
@@ -368,7 +368,7 @@ def persist_bulk(run_id, payload, proposal):
 
 
 def persist_review(run_id, finding_id, payload, proposal):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         # H3: verify and validate before taking the write lock; the lock covers only the
         # revision check and the append, so concurrent requests are not blocked by recomputation.
@@ -416,7 +416,7 @@ class PackageIn(BaseModel):
 
 @router.post("/runs/{run_id}/packages")
 def create_export_package(run_id: str, payload: PackageIn):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         # H3: the expensive verification and package assembly happen outside the write lock.
         run, snapshot, result, rules = stored_run(db, run_id)
@@ -478,7 +478,7 @@ def create_export_package(run_id: str, payload: PackageIn):
         covered = max([run_events[0], *review_events], key=lambda row: row["seq"])
         verification = {"valid": True, "events_checked": covered["seq"], "head": covered["entry_hash"], "external_anchor": None,
                         "coverage": "audit creation and included human review history"}
-        details = p3.run_details(db, run_id, run["period_start"], run["period_end"])
+        details = audit_runs.run_details(db, run_id, run["period_start"], run["period_end"])
         # Packages stay self-contained: the verified original register bytes are embedded, so
         # exports never depend on the live vault after the package is frozen.
         packaged_register = {**register, "source_base64": base64.b64encode(register_bytes(register)).decode()}
@@ -507,7 +507,7 @@ def create_export_package(run_id: str, payload: PackageIn):
 
 
 def load_package(package_id):
-    db = p3.db_open()
+    db = audit_runs.db_open()
     try:
         row = db.execute("SELECT * FROM p5_packages WHERE package_id=?", (package_id,)).fetchone()
         if not row:
@@ -530,7 +530,7 @@ def get_export_package(package_id: str):
 
 @router.get("/packages/{package_id}/workpaper.xlsx")
 def export_p5_workpaper(package_id: str):
-    from .p5_exports import workbook_bytes
+    from .workpaper_exports import workbook_bytes
     report, content_hash = load_package(package_id)
     try:
         raw = workbook_bytes(report, content_hash)
@@ -541,14 +541,14 @@ def export_p5_workpaper(package_id: str):
 
 @router.get("/packages/{package_id}/memo.pdf")
 def export_memo(package_id: str):
-    from .p5_exports import memo_bytes
+    from .workpaper_exports import memo_bytes
     report, content_hash = load_package(package_id)
     return Response(memo_bytes(report, content_hash), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="Pramaan_findings_memo.pdf"'})
 
 
 @router.get("/packages/{package_id}/defensibility.zip")
 def export_defensibility_pack(package_id: str):
-    from .p5_exports import pack_bytes
+    from .workpaper_exports import pack_bytes
     report, content_hash = load_package(package_id)
     try:
         raw = pack_bytes(report, content_hash)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, document_import as di, fixtures_documents as fx, p3, security
+from Pramaan.backend import app as p1, document_import as di, fixtures_documents as fx, audit_runs, security
 from Pramaan.backend.evaluate_agent import build_instance
 
 
@@ -175,7 +175,7 @@ class DocumentImportApiTests(unittest.TestCase):
             item.start()
         cls.tokens = {"client": security.issue("employee", "client_employee"), "auditor": security.issue("auditor", "auditor")}
         cls.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         cls.data = build_instance(cls.request)
 
     @classmethod
@@ -211,7 +211,7 @@ class DocumentImportApiTests(unittest.TestCase):
         self.assertEqual(scanned.status_code, 422)
 
     def test_the_same_statement_twice_is_refused_and_overlaps_are_counted_once(self):
-        from Pramaan.backend import p6_agent
+        from Pramaan.backend import investigation_agent
         rows = [(fx.date(2024, 1, 5), "NEFT CR OVERLAP TEST", "OVLP00000001", None, "7,777.00"), (fx.date(2024, 1, 9), "Bank charges", "CHG000000009", "10.00", None)]
         first = fx.bank_statement_pdf(rows=rows)
         self.assertEqual(self.request("POST", "/p6/bank-statements", "client", json={"period": "JAN24", "source_base64": b64(first)}).status_code, 200)
@@ -223,9 +223,9 @@ class DocumentImportApiTests(unittest.TestCase):
         overlap = self.request("POST", "/p6/bank-statements", "client", json={"period": "Q4", "source_base64": b64(csv_text.encode())})
         self.assertEqual(overlap.status_code, 200, overlap.text)
         self.assertEqual(overlap.json()["overlapping_rows"], 1)
-        db = p3.db_open()
+        db = audit_runs.db_open()
         try:
-            counted = [r for r in p6_agent.credit_rows(db) if r["reference"] == "OVLP00000001"]
+            counted = [r for r in investigation_agent.credit_rows(db) if r["reference"] == "OVLP00000001"]
         finally:
             db.close()
         self.assertEqual(len(counted), 1)

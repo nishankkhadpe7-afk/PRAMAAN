@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
-from Pramaan.backend import agent_llm, app as p1, p3, security
+from Pramaan.backend import agent_llm, app as p1, audit_runs, security
 
 
 class AgentQuotaTests(unittest.TestCase):
@@ -124,7 +124,7 @@ class AssistantEndpointTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("as-client", "client_employee"), "auditor": security.issue("as-auditor", "auditor")}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         self.request("POST", "/p2/customers", "client", {"customer_id": "AS-CO", "name": "Assistant synthetic company"})
         self.request("POST", "/p2/sales", "client", {"order_id": "AS-O", "dispatch_id": "AS-D", "invoice_id": "AS-I", "journal_id": "AS-J", "customer_id": "AS-CO", "bill_no": "AS-B",
                                                      "order_date": "2026-03-30", "dispatch_date": "2026-03-30", "invoice_date": "2026-03-30", "net_amount": "100.00"})

@@ -26,6 +26,6 @@ description = "Placeholders and test-only values"
 paths = ['''\.env\.example$''', '''web/package-lock\.json$''']
 regexes = [
   '''(?i)(changeme|example|placeholder|your[-_]?key|xxxx+|<[^>]+>|\.\.\.)''',
-  # Labelled synthetic e-invoice signing seed in backend/p3_crypto.py ("PRAMAAN-DEMO-IRP-ED25519-SEED001"); not a real key.
+  # Labelled synthetic e-invoice signing seed in backend/audit_crypto.py ("PRAMAAN-DEMO-IRP-ED25519-SEED001"); not a real key.
   '''UFJBTUFBTi1ERU1PLUlSUC1FRDI1NTE5LVNFRUQwMDE=''',
 ]

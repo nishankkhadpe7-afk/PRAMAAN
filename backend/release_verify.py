@@ -17,8 +17,8 @@ from . import evaluate
 
 ROOT = Path(__file__).resolve().parent
 TRACKED_INPUTS = (
-    "app.py", "p2.py", "p3.py", "p3_crypto.py", "p4.py", "p5.py",
-    "p5_checks.py", "p5_exports.py", "security.py", "mcp_server.py",
+    "app.py", "sales_records.py", "audit_runs.py", "audit_rules.py", "audit_crypto.py", "audit_integrity.py", "workpapers.py",
+    "workpaper_checks.py", "workpaper_exports.py", "investigation_agent.py", "investigation_results.py", "security.py", "mcp_server.py",
     "mcp_dlp.py", "upload_safety.py", "release_verify.py", "p3_ruleset.yaml", "ruleset.yaml",
 )
 

@@ -8,7 +8,7 @@ import uuid
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from Pramaan.backend import app as p1, p3, security, demo, mcp_server
+from Pramaan.backend import app as p1, audit_runs, security, demo, mcp_server
 from Pramaan.backend.web_views import READ_ONLY_ASSISTANT_TOOLS
 
 
@@ -20,7 +20,7 @@ class P6IntegrationTests(unittest.TestCase):
             item.start()
         self.tokens = {"client": security.issue("ui-client", "client_employee"), "auditor": security.issue("ui-auditor", "auditor"), "human": security.issue("ui-human", "auditor", human=True)}
         self.client = TestClient(p1.app)
-        p3.import_fixture_dataset()
+        audit_runs.import_fixture_dataset()
         self.request("POST", "/p2/customers", "client", {"customer_id": "UI-CO", "name": "UI synthetic company"})
         self.request("POST", "/p2/sales", "client", {"order_id": "UI-O", "dispatch_id": "UI-D", "invoice_id": "UI-I", "journal_id": "UI-J", "customer_id": "UI-CO", "bill_no": "UI-B", "order_date": "2026-03-30", "dispatch_date": "2026-03-30", "invoice_date": "2026-03-30", "net_amount": "100.00"})
         self.source = b"Bill No,Date,Customer,Gross Amt,GST No\r\nUI-B,2026-03-30,UI synthetic company,100.00,\r\n"

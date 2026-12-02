@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from Pramaan.backend import app as p1
-from Pramaan.backend import p3, p5, security
+from Pramaan.backend import audit_runs, workpapers, security
 
 
 def b64(raw: bytes) -> str:
@@ -119,7 +119,7 @@ class P1RegressionTests(unittest.TestCase):
             snapshot = __import__("json").loads(db.execute("SELECT snapshot_json FROM p3_audit_runs WHERE run_id=?", (self.run["run_id"],)).fetchone()[0])
         register = snapshot["register_uploads"][0]
         self.assertNotIn("source_base64", register)
-        self.assertEqual(p5.register_bytes(register), REGISTER)
+        self.assertEqual(workpapers.register_bytes(register), REGISTER)
         package = self.ok(self.http.post(f"/p5/runs/{self.run['run_id']}/packages", headers=self.auditor, json={"upload_id": self.upload}))
         (p1.VAULT / register["sha256"]).write_bytes(b"tampered after packaging")
         pack = self.http.get(f"/p5/packages/{package['package_id']}/defensibility.zip", headers=self.auditor)
@@ -128,27 +128,27 @@ class P1RegressionTests(unittest.TestCase):
 
     def test_reproduction_verdict_is_cached_and_invalidated_by_engine_change(self):
         calls = []
-        original = p3.calculate
+        original = audit_runs.calculate
 
         def counting(*args, **kwargs):
             calls.append(1)
             return original(*args, **kwargs)
-        with patch.object(p3, "calculate", side_effect=counting):
+        with patch.object(audit_runs, "calculate", side_effect=counting):
             for _ in range(3):
                 self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/context", headers=self.auditor))
             self.assertLessEqual(len(calls), 1)
-            with patch.object(p3, "ENGINE_FINGERPRINT", "different-engine"):
+            with patch.object(audit_runs, "ENGINE_FINGERPRINT", "different-engine"):
                 self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/context", headers=self.auditor))
             self.assertEqual(len(calls), 2)
             self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/integrity", headers=self.auditor))
             self.assertEqual(len(calls), 3, "the Integrity tab always recomputes")
 
     def test_legacy_inline_snapshot_is_not_reported_as_changed(self):
-        db = p3.db_open()
+        db = audit_runs.db_open()
         try:
-            legacy = p3.build_snapshot(db, inline_sources=True)
+            legacy = audit_runs.build_snapshot(db, inline_sources=True)
             self.assertIn("source_base64", legacy["register_uploads"][0])
-            result = p3.save_run(db, legacy, "2025-04-01", "2026-03-31", "legacy-format-seed-0001", p3.load_ruleset())
+            result = audit_runs.save_run(db, legacy, "2025-04-01", "2026-03-31", "legacy-format-seed-0001", audit_runs.load_ruleset())
             db.commit()
         finally:
             db.close()
@@ -203,7 +203,7 @@ class P1RegressionTests(unittest.TestCase):
 
     def test_client_sql_role_cannot_rewrite_business_records(self):
         marker = security.identity.set({"subject": "sql-client", "role": "client_employee"})
-        db = p3.db_open()
+        db = audit_runs.db_open()
         try:
             for statement in ("UPDATE p2_invoices SET gross_cents=1", "DELETE FROM p2_customers", "UPDATE p2_customers SET name='x'", "DELETE FROM links", "UPDATE sales SET snapshot_hash='x'"):
                 with self.assertRaises(sqlite3.DatabaseError, msg=statement):

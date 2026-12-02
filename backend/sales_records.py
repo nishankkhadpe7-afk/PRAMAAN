@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import app as p1
 from .upload_safety import UploadSafetyError, content_type, decode_base64
-from . import t00
+from . import register_reconciliation
 
 router = APIRouter(prefix="/p2", tags=["P2 business and T00"])
 
@@ -438,7 +438,7 @@ def _tax_split(raw: dict, invoice, company_state: str | None) -> list[dict]:
     out: list[dict] = []
     taxable = None
     if "Taxable" in raw and str(raw.get("Taxable") or "").strip():
-        read = t00.normalize("Gross Amt", raw["Taxable"])
+        read = register_reconciliation.normalize("Gross Amt", raw["Taxable"])
         if read["status"] != "VALID":
             out.append({"field": "Taxable value", "register_value": raw["Taxable"], "system_value": money_text(invoice["net_cents"]), "comparison": "PARSE_REVIEW", "normalized_difference": None})
         else:
@@ -448,7 +448,7 @@ def _tax_split(raw: dict, invoice, company_state: str | None) -> list[dict]:
     heads = [h for h in ("CGST", "SGST", "IGST") if h in raw]
     if not heads:
         return out
-    parsed = {h: t00.normalize("Gross Amt", raw.get(h) or "0") for h in heads}
+    parsed = {h: register_reconciliation.normalize("Gross Amt", raw.get(h) or "0") for h in heads}
     if any(v["status"] != "VALID" for v in parsed.values()):
         return out + [{"field": "Tax split", "register_value": {h: raw.get(h) for h in heads}, "system_value": money_text(invoice["tax_cents"]), "comparison": "PARSE_REVIEW", "normalized_difference": None}]
     c, s, i = (parsed[h]["value"] if h in parsed else 0 for h in ("CGST", "SGST", "IGST"))
@@ -494,8 +494,8 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
         found_bills = set()
         findings = []
         not_applicable = 0  # matched rows where an optional field (GST No) is blank in both register and books
-        rule_hash = p1.digest(p1.canonical(t00.RULE))
-        detected = t00.detect_date_order(json.loads(r["raw_json"]).get("Date") for r in rows)
+        rule_hash = p1.digest(p1.canonical(register_reconciliation.RULE))
+        detected = register_reconciliation.detect_date_order(json.loads(r["raw_json"]).get("Date") for r in rows)
         order_used = date_order if date_order != "detect" else (detected["order"] if detected["order"] in ("DMY", "MDY") else None)
         date_report = {"used": order_used, "source": "stated" if date_order != "detect" else "detected" if order_used else "undetermined", **detected}
         compared = {"Bill No": "bill_no", "Date": "invoice_date", "Customer": "customer_name", "Gross Amt": "gross_cents", "GST No": "gstin"}
@@ -504,7 +504,7 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
         for row in rows:
             raw = json.loads(row["raw_json"])
             bill = raw.get("Bill No", raw.get("bill_no", ""))
-            if bill and t00.normalize("Bill No", bill)["status"] == "VALID" and bill in seen_rows:
+            if bill and register_reconciliation.normalize("Bill No", bill)["status"] == "VALID" and bill in seen_rows:
                 findings.append({"finding_id": f"T00-v2-{upload_id}-{row['row_no']}-DUPLICATE_ROW", "test_id": "T00", "category": "DUPLICATE_ROW", "row_no": row["row_no"], "bill_no": bill, "field_differences": [], "reason": f"Bill number already appears on register row {seen_rows[bill]}; a repeated bill can double-count a sale."})
                 continue
             seen_rows.setdefault(bill, row["row_no"])
@@ -512,12 +512,12 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
             if invoice is None and bill in credits:
                 note = credits[bill]
                 credits_listed.add(bill)
-                diffs = [c for c in (t00.compare("Date", raw.get("Date"), note["credit_date"], order_used), t00.compare("Gross Amt", raw.get("Gross Amt"), money_text(-note["amount_cents"]), order_used)) if c["comparison"] in ("DIFFERENT", "PARSE_REVIEW")]
+                diffs = [c for c in (register_reconciliation.compare("Date", raw.get("Date"), note["credit_date"], order_used), register_reconciliation.compare("Gross Amt", raw.get("Gross Amt"), money_text(-note["amount_cents"]), order_used)) if c["comparison"] in ("DIFFERENT", "PARSE_REVIEW")]
                 if diffs:
                     findings.append({"finding_id": f"T00-v2-{upload_id}-{row['row_no']}-CREDIT_DIFF", "test_id": "T00", "category": "FIELD_DIFF", "row_no": row["row_no"], "bill_no": bill, "field_differences": diffs, "reason": "Register credit note differs from the credit note in the books: " + ", ".join(d["field"] for d in diffs) + "."})
                 continue
             if invoice is None:
-                missing_bill = t00.normalize("Bill No", bill)["status"] != "VALID"
+                missing_bill = register_reconciliation.normalize("Bill No", bill)["status"] != "VALID"
                 category = "PARSE_REVIEW" if missing_bill else "REGISTER_ONLY"
                 findings.append({"finding_id": f"T00-v2-{upload_id}-{row['row_no']}-{category}", "test_id": "T00", "category": category, "row_no": row["row_no"], "bill_no": bill, "field_differences": [], "reason": "Missing invoice identifier; matching unavailable." if missing_bill else "Register row has no matching system invoice."})
                 continue
@@ -531,7 +531,7 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
                     continue
                 register_value = raw.get(register_field)
                 system_value = money_text(invoice[invoice_field]) if invoice_field == "gross_cents" else invoice[invoice_field]
-                comparison = t00.compare(register_field, register_value, system_value, order_used)
+                comparison = register_reconciliation.compare(register_field, register_value, system_value, order_used)
                 if comparison["comparison"] == "DIFFERENT":
                     differences.append(comparison)
                 elif comparison["comparison"] == "PARSE_REVIEW":
@@ -546,7 +546,7 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
                 findings.append({"finding_id": f"T00-v2-{upload_id}-{row['row_no']}-PARSE_REVIEW", "test_id": "T00", "category": "PARSE_REVIEW", "row_no": row["row_no"], "bill_no": bill, "field_differences": parse_reviews, "reason": (
                     "The register's date order (day-first or month-first) could not be determined, so this date was not read; "
                     "reconcile again stating the order. Review required, not a confirmed discrepancy."
-                    if order_used is None and any(c["field"] == "Date" and t00._SLASH_DATE.fullmatch(str(c["register_value"] or "").strip()) for c in parse_reviews)
+                    if order_used is None and any(c["field"] == "Date" and register_reconciliation._SLASH_DATE.fullmatch(str(c["register_value"] or "").strip()) for c in parse_reviews)
                     else "Missing or invalid comparison inputs; review required, not a confirmed discrepancy.")})
         # A GSTR-1 return covers one month and lists invoices one by one for registered buyers. B2C bills go
         # to B2CL (inter-state, above Rs 1 lakh) or are filed as totals (B2CS); the books do not record a B2C
@@ -573,14 +573,14 @@ def reconcile_register(upload_id: str, date_order: Literal["detect", "DMY", "MDY
                 if note_id not in credits_listed and first <= note["credit_date"] <= last and (not return_month or (note["credit_date"][:7] == return_month and note["gstin"])):
                     findings.append({"finding_id": f"T00-v2-{upload_id}-{note_id}-CN_ONLY", "test_id": "T00", "category": "SYSTEM_ONLY", "bill_no": note_id, "field_differences": [], "reason": "Credit note in the books is absent from the register, which lists other credit notes for this period."})
         for finding in findings:
-            finding.update({"ruleset_version": t00.RULE["version"], "ruleset_hash": rule_hash})
+            finding.update({"ruleset_version": register_reconciliation.RULE["version"], "ruleset_hash": rule_hash})
         reconciliation_id = "T00-" + p1.digest(p1.canonical([upload_id, rule_hash, order_used, findings]))[:12]
         db.execute("INSERT OR IGNORE INTO p2_reconciliations VALUES(?,?,?)", (reconciliation_id, upload_id, p1.canonical(findings).decode()))
-        db.execute("INSERT OR IGNORE INTO p2_reconciliation_rules VALUES(?,?,?)", (reconciliation_id, p1.canonical(t00.RULE).decode(), rule_hash))
-        p1.log_event(db, "auditor-demo", "register_reconciled", reconciliation_id, {"upload_id": upload_id, "finding_count": len(findings), "ruleset_version": t00.RULE["version"], "ruleset_hash": rule_hash, "date_order": date_report})
+        db.execute("INSERT OR IGNORE INTO p2_reconciliation_rules VALUES(?,?,?)", (reconciliation_id, p1.canonical(register_reconciliation.RULE).decode(), rule_hash))
+        p1.log_event(db, "auditor-demo", "register_reconciled", reconciliation_id, {"upload_id": upload_id, "finding_count": len(findings), "ruleset_version": register_reconciliation.RULE["version"], "ruleset_hash": rule_hash, "date_order": date_report})
         db.commit()
         return {"reconciliation_id": reconciliation_id, "upload_id": upload_id, "source_sha256": upload["sha256"], "gstin_not_applicable_rows": not_applicable, "date_order": date_report,
-                **({"gstr1_scope": {"return_month": return_month, "books_invoices_outside_month": outside_return, "b2c_bills_not_matched_individually": b2cs_not_compared}} if return_month else {}), "ruleset": t00.RULE, "ruleset_version": t00.RULE["version"], "ruleset_hash": rule_hash, "findings": findings}
+                **({"gstr1_scope": {"return_month": return_month, "books_invoices_outside_month": outside_return, "b2c_bills_not_matched_individually": b2cs_not_compared}} if return_month else {}), "ruleset": register_reconciliation.RULE, "ruleset_version": register_reconciliation.RULE["version"], "ruleset_hash": rule_hash, "findings": findings}
     finally:
         db.close()
 
