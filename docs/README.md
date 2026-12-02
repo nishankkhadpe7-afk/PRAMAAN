@@ -1,6 +1,6 @@
 # PRAMAAN documentation
 
-Start with **[Getting started](GETTING_STARTED.md)** if you are new. The [main README](../README.md) is the technical overview.
+Start with **[Getting started](GETTING_STARTED.md)** if you are new. The [technical reference](TECHNICAL.md) documents the architecture, API, audit rules, and validation.
 
 ## Using PRAMAAN
 

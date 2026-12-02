@@ -2,7 +2,8 @@ import {Calculator,Route,CheckCircle2,XCircle,AlertTriangle,MinusCircle,Circle,F
 import {Panel,useData} from './components'
 import './proof.css'
 
-type Link={stage:string;status:'match'|'differs'|'missing'|'not_applicable'|'recorded'|'info';title:string;detail:string;source:null|string|{file:string;sha256:string|null}}
+type SourceFile={file:string;sha256:string|null}
+type Link={stage:string;status:'match'|'differs'|'missing'|'not_applicable'|'recorded'|'info';title:string;detail:string;source:null|string|SourceFile;sources?:SourceFile[];bank_rows?:{statement_id:string;row_no:number}[]}
 type Chain={invoice_id:string;bill_no:string;customer:string;links:Link[];summary:string}
 type Proof={how:{rule:string;calculation:string[];sources:{file:string;sha256:string|null}[];still_needed:string[];computed_by:string};chains:Chain[]}
 
@@ -22,14 +23,18 @@ function ChainView({chain,open}:{chain:Chain;open:boolean}){
     <ol>{chain.links.map((l,i)=>{const Icon=ICON[l.status];return <li key={i} className={'proof-link s-'+l.status}>
       <span className="proof-dot" aria-hidden><Icon size={16}/></span>
       <div className="proof-body"><div className="proof-head"><span className="proof-stage">{l.stage}</span>{l.status!=='recorded'&&<span className={'proof-status s-'+l.status}>{LABEL[l.status]}</span>}</div>
-        <p className="proof-title">{l.title}</p>{l.detail&&<p className="proof-detail">{l.detail}</p>}<Source source={l.source}/></div></li>})}</ol>
+        <p className="proof-title">{l.title}</p>{l.detail&&<p className="proof-detail">{l.detail}</p>}
+        <Source source={l.source}/>
+        {l.sources?.map(source=><div key={source.file}><Source source={source}/></div>)}
+        {l.bank_rows?.map(row=><div className="proof-source" key={`${row.statement_id}:${row.row_no}`}>{row.statement_id} · imported row {row.row_no}</div>)}
+      </div></li>})}</ol>
   </details>
 }
 
 /** "How we know" and the proof chain for one finding. Computed by the rule engine from the frozen run; no AI. */
 export function ProofPanels({runId,findingId}:{runId:string;findingId:string}){
   const data=useData<Proof>(runId&&findingId?`/ui/runs/${encodeURIComponent(runId)}/proof?finding_id=${encodeURIComponent(findingId)}`:null)
-  if(data.error)return null
+  if(data.error)return <Panel title="How we know" icon={Calculator}><p role="status">The evidence trail could not be loaded. Reopen this finding to try again.</p></Panel>
   if(!data.data)return <Panel title="How we know" icon={Calculator}><p className="muted">Working out the proof…</p></Panel>
   const {how,chains}=data.data
   return <>

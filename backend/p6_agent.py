@@ -27,6 +27,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from . import app as p1, p3, p5
+from .bank_evidence import credit_rows, overlapping_rows
 from .party_match import compare as compare_parties
 from .upload_safety import UploadSafetyError, decode_base64
 
@@ -278,7 +279,7 @@ def upload_bank_statement(payload: BankStatementIn) -> dict[str, Any]:
             # Importing the same file twice would make every credit count twice.
             raise HTTPException(409, f"this exact statement file was already imported as {existing['statement_id']}")
         report["continuity"] = _continuity(db, rows, opening)
-        overlap = _overlapping_rows(db, rows)
+        overlap = overlapping_rows(db, rows)
         report["overlapping_rows"] = len(overlap)
         if overlap:
             report["overlaps_statements"] = sorted({o["statement_id"] for o in overlap})
@@ -360,36 +361,6 @@ def _register_rows_for(ctx: dict[str, Any], bill_no: str) -> list[dict[str, Any]
     return rows
 
 
-def _txn_key(row: dict[str, Any]) -> tuple:
-    """Identity of a bank transaction across statements. With a reference the reference decides;
-    without one the narration does. Used only *across* statements: two identical rows inside one
-    statement are two real postings until a person says otherwise."""
-    reference = (row.get("reference") or "").strip().upper()
-    narration = "" if reference else " ".join((row.get("narration") or "").lower().split())
-    return (row["txn_date"], int(row["amount_cents"]), row["direction"], reference, narration)
-
-
-def _overlapping_rows(db: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    known = {}
-    for r in db.execute("SELECT statement_id, row_no, txn_date, amount_cents, direction, reference, narration FROM p6_bank_rows ORDER BY rowid"):
-        known.setdefault(_txn_key(dict(r)), dict(r))
-    return [{"row_no": row["row_no"], "statement_id": known[_txn_key(row)]["statement_id"], "same_as_row": known[_txn_key(row)]["row_no"]}
-            for row in rows if _txn_key(row) in known]
-
-
-def _bank_rows(db: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Credit rows from every statement. When statements overlap (e.g. a monthly PDF and a quarterly
-    CSV), the row from the statement imported first is used and the later copy is ignored, so one
-    receipt is never counted twice."""
-    rows, first_owner = [], {}
-    for r in db.execute("SELECT r.*, s.sha256 AS statement_sha256 FROM p6_bank_rows r JOIN p6_bank_statements s USING(statement_id) WHERE r.direction='credit' ORDER BY s.rowid, r.row_no"):
-        row = dict(r)
-        owner = first_owner.setdefault(_txn_key(row), row["statement_id"])
-        if owner == row["statement_id"]:
-            rows.append(row)
-    return rows
-
-
 def _days(a: str, b: str) -> int:
     return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
 
@@ -431,7 +402,7 @@ def tool_match_bank_transactions(db, ctx, invoice_id: str, date_window_days: int
     window = max(1, min(int(date_window_days or DEFAULT_WINDOW_DAYS), 180))
     target, bill, name = inv["gross_cents"], _alnum(inv["bill_no"]), inv.get("customer_name")
     candidates = []
-    for row in _bank_rows(db):
+    for row in credit_rows(db):
         if _days(row["txn_date"], inv["invoice_date"]) > window:
             continue
         ref_hit = bool(bill) and bill in _alnum(row["reference"] + " " + row["narration"])

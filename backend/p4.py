@@ -120,7 +120,7 @@ def change_report(db, run_id):
         before = json.loads(run["snapshot_json"])
         current = p3.snapshot_like(db, before)
         current_hash = p1.digest(p1.canonical(current))
-        covered = current["p2_evidence"] + current["p3_evidence"]
+        covered = current["p2_evidence"] + current["p3_evidence"] + current.get("bank_evidence", {}).get("statements", [])
         if current["dataset_manifest"]:
             covered += current["dataset_manifest"]["files"]
         vault_mismatches = []
@@ -142,6 +142,10 @@ def change_report(db, run_id):
         # Population/risk inputs can alter selection: conservatively impact all samples.
         population_change = bool(vault_mismatches) or any(before[key] != current[key] for key in ("related_party_upload", "source_data", "dataset_manifest"))
         population_change |= before.get("register_uploads", []) != current.get("register_uploads", [])
+        old_credits = before.get("bank_evidence", {}).get("credits", {})
+        new_credits = current.get("bank_evidence", {}).get("credits", {})
+        changed_refs.update(ref for ref in old_credits.keys() | new_credits.keys()
+                            if old_credits.get(ref) != new_credits.get(ref))
         result = json.loads(run["result_json"])
         affected = [s for s in result["sample_items"] if population_change or s["object_ref"] in changed_refs]
         report = {"run_id": run_id, "changed": current_hash != run["snapshot_hash"],

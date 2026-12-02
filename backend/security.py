@@ -128,8 +128,6 @@ def bootstrap():
         """)
         from .p5 import init_p5
         init_p5(db)
-        from .p6_agent import init_p6
-        init_p6(db)
         from .assurance import init_assurance
         init_assurance(db)
         db.close()

@@ -225,7 +225,7 @@ class DocumentImportApiTests(unittest.TestCase):
         self.assertEqual(overlap.json()["overlapping_rows"], 1)
         db = p3.db_open()
         try:
-            counted = [r for r in p6_agent._bank_rows(db) if r["reference"] == "OVLP00000001"]
+            counted = [r for r in p6_agent.credit_rows(db) if r["reference"] == "OVLP00000001"]
         finally:
             db.close()
         self.assertEqual(len(counted), 1)

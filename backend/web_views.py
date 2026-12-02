@@ -23,7 +23,7 @@ router = APIRouter(prefix="/ui", tags=["Prototype workspace views"])
 def web_audit_setup():
     db = p3.db_open()
     try:
-        snapshot = p3.build_snapshot(db)
+        snapshot = p3.build_snapshot(db, include_bank=False)
         # B4: only calendar-valid dates define the default period (string order is not date order).
         dates = sorted(i["invoice_date"] for i in snapshot["invoices"] if p3.readable_date(i.get("invoice_date")))
         latest = db.execute("SELECT period_start,period_end FROM p3_audit_runs ORDER BY rowid DESC LIMIT 1").fetchone()

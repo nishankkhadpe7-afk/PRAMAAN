@@ -402,7 +402,7 @@ class Company:
                       "disclosed_register", f"{self.prefix}-RPT-2025", "disclosed"]]
         _csv(d / "related_party_edges.csv", ["edge_id", "subject_type", "subject_id", "object_type", "object_id", "relationship_type", "valid_from", "valid_to",
                                              "source_type", "source_ref", "confidence"], edges)
-        (d / "README.md").write_text(DATASET_README.format(name=self.name), encoding="utf-8")
+        (d / "README.md").write_text(DATASET_README.format(name=self.name), encoding="utf-8", newline="\n")
         files = {}
         for f in sorted(d.glob("*.csv")):
             raw = f.read_bytes()
@@ -412,7 +412,7 @@ class Company:
                     "warning": "Fictional company. GSTINs have valid check digits but are not real registrations. E-invoice QR codes are signed with PRAMAAN's DEMO key, not a government key.",
                     "derived_from": {"name": "UCI Online Retail II (trading patterns only)", "url": "https://archive.ics.uci.edu/dataset/502/online+retail+ii", "licence": "CC BY 4.0"},
                     "public_schema_references": [], "files": files}
-        (d / "source_manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        (d / "source_manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8", newline="\n")
 
     def _register(self, path: Path) -> None:
         rows = []
@@ -458,7 +458,7 @@ class Company:
                             for (s, t), v in sorted(b2cs.items())]
         if cdnr:
             data["cdnr"] = [{"ctin": k, "nt": v} for k, v in sorted(cdnr.items())]
-        path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        path.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
 
     def _bank(self, path: Path) -> None:
         events = []
@@ -502,7 +502,7 @@ def _csv(path: Path, header: list[str], rows: list[list[Any]]) -> None:
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(header)
     w.writerows(rows)
-    path.write_text(buf.getvalue(), encoding="utf-8")
+    path.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
 
 
 def build(out: Path = OUT) -> dict[str, Any]:
@@ -515,7 +515,7 @@ def build(out: Path = OUT) -> dict[str, Any]:
     hiding.plant()
     threshold = Decimal("1500000")
     summary = {"honest": honest.write(threshold, out), "hiding": hiding.write(threshold, out)}
-    (out / "hiding" / "planted.json").write_text(json.dumps(hiding.planted, indent=1), encoding="utf-8")
+    (out / "hiding" / "planted.json").write_text(json.dumps(hiding.planted, indent=1), encoding="utf-8", newline="\n")
     return summary
 
 

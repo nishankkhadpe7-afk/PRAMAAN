@@ -23,7 +23,11 @@ RULESET_PATH = Path(__file__).with_name("ruleset.yaml")
 CANONICALIZATION = "json-sort-utf8-v1"
 BUSY_TIMEOUT_SECONDS = 15
 ZERO_HASH = "0" * 64
-app = FastAPI(title="Pramaan P1", version="0.1.0", description="Single-sale audit slice; synthetic/demo use.")
+app = FastAPI(
+    title="PRAMAAN Revenue Audit API",
+    version="0.6.0",
+    description="Revenue reconciliation, frozen audit runs, evidence review, and workpaper exports for a local synthetic-data pilot.",
+)
 
 
 def canonical(value: Any) -> bytes:

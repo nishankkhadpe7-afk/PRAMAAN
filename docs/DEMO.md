@@ -37,6 +37,36 @@ The user reports this exercise completed. Its participant/scenario record and su
 - Complete evidence/review/export/change/denial steps and record observed finding IDs, seed/versions, source hash, affected samples, denied event sequence and downloaded artifact hashes. Report missed/false observations honestly.
 - Record the independent person's role, date, outcome and evidence in `backend/P6_VERIFICATION_REPORT.md`. Only then reassess overall P6 completion. Do not call this performed merely because instructions exist.
 
+### Timed walkthrough for a CA or audit associate
+
+**Facilitator setup.** Load the fictional Neelgiri company in a dedicated local demo workspace. Give the participant the app URL and the appropriate demo credentials privately. Keep the answer key and expected findings with the facilitator. Use a separate human-review credential when the workflow requires one.
+
+**Participant brief.** “Review this company's revenue for FY 2025–26. Choose a discrepancy you would pursue. Show me the invoice or register entry and the amount or field that differs. Request the evidence you would need, record your review decision, and export a workpaper you would hand to a reviewer.”
+
+| Checkpoint | Record |
+|---|---|
+| Start | Start time, participant role, prior familiarity with PRAMAAN |
+| Discrepancy traced | Elapsed time, finding ID, source references, explanation, and any assistance given |
+| Evidence requested | Elapsed time, document requested and why, whether it reached the client inbox |
+| Workpaper delivered | Elapsed time, run and package IDs, workpaper filename and SHA-256, whether the participant would use it and what they would change |
+| Debrief | Misses, incorrect interpretations, blockers, and whether they would try the workflow on another anonymized case |
+
+Agree on a timebox before starting. Let the participant work unaided, log any intervention, and check the finding against the private answer key after the session. Retain the artifacts and elapsed times with the verification report. This session requires an independent participant and recorded evidence.
+
+### Release checks for the local pilot
+
+- Run the backend suite, frontend build and tests, browser journeys, and `release_verify --require-quality` against the same commit.
+- Rehearse the import, evidence request, review, and export workflow on the pilot machine. Verify a backup by restoring it to a separate empty directory and opening a saved run and workpaper.
+- Start the blind walkthrough with fictional data. Before processing real client records, obtain the audit firm's authorization for the intended deployment and complete the security review for the storage, access, backups, and data transfers that deployment uses. The supported prototype deployment is a local, single-company workspace. See [SECURITY.md](../SECURITY.md).
+
+### Path from pilot to hosted product
+
+| Milestone | Evidence to collect |
+|---|---|
+| Validate one firm's workflow | Run a single authorized, anonymized engagement from import to reviewer-approved workpaper. Record import coverage, unresolved discrepancies, time spent, and whether the reviewer would use the output on the next engagement. |
+| Design the hosted workspace | Define firms, companies, engagements, memberships, and human-review permissions. Carry the engagement boundary through database queries, evidence storage, exports, background jobs, and backups. Test cross-engagement access before onboarding a second firm. |
+| Operate a hosted release | Rehearse a SQLite-to-PostgreSQL migration on a synthetic copy. Verify that snapshot hashes and frozen exports survive migration. Test sign-in and offboarding, audit logging, and restore on the deployment platform. Arrange independent security review before accepting live records. |
+
 ## Backup and offline narrative
 
 A real Chrome walkthrough recording was captured at `.demo/backup/demo.webm`, with login/workpaper screenshots alongside it. It includes synthetic data and masked credential fields; HTTP tracing is disabled. Play the video locally if live services are unavailable. Recreate it with the browser regression command in README if generated files are unavailable. Preserve the backup before rerunning tests, which replace `web/test-results`.

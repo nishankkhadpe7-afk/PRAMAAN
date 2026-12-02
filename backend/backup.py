@@ -114,7 +114,7 @@ def _snapshot_db(path: Path) -> bytes:
     """Consistent copy of a live SQLite database via the online backup API."""
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "copy.sqlite3"
-        src, dst = sqlite3.connect(f"file:{path}?mode=ro", uri=True), sqlite3.connect(copy)
+        src, dst = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True), sqlite3.connect(copy)
         try:
             src.backup(dst)
         finally:

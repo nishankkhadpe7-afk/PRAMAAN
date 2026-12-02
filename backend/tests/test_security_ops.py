@@ -1,6 +1,7 @@
 """Encryption at rest for the evidence vault, and encrypted backup / verified restore."""
 import base64
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +110,19 @@ PASS = "correct horse battery staple"
 
 
 class BackupTests(unittest.TestCase):
+    def test_database_path_with_uri_characters(self):
+        with tempfile.TemporaryDirectory(prefix="pramaan-#-") as directory:
+            db_path = Path(directory) / "p1.sqlite3"
+            with sqlite3.connect(db_path) as db:
+                db.execute("CREATE TABLE audit_runs (id TEXT)")
+                db.execute("INSERT INTO audit_runs VALUES ('frozen-run')")
+            db.close()
+            copied_path = Path(directory) / "copy.sqlite3"
+            copied_path.write_bytes(backup._snapshot_db(db_path))
+            with sqlite3.connect(copied_path) as copied:
+                self.assertEqual(copied.execute("SELECT id FROM audit_runs").fetchone(), ("frozen-run",))
+            copied.close()
+
     def test_backup_verify_restore_round_trip(self):
         with Env(key=True) as env:
             sha = env.upload()["sha256"]

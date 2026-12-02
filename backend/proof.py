@@ -6,8 +6,7 @@
 * "How we know" restates the check's own inputs as a calculation with the real numbers, lists the
   source files (with their SHA-256) the numbers came from, and what would still be needed to close it.
 
-Everything is computed by code from the run's frozen snapshot and result; no AI is involved. The bank
-statement is the one exception: it is read as currently stored and labelled as not part of the run.
+Everything is computed by code from the run's frozen snapshot and result; no AI is involved.
 """
 from __future__ import annotations
 
@@ -53,7 +52,6 @@ class Run:
         row = db.execute("SELECT snapshot_json, result_json, ruleset_json, period_start, period_end FROM p3_audit_runs WHERE run_id=?", (run_id,)).fetchone()
         if not row:
             raise HTTPException(404, "audit run not found")
-        self.db, self.run_id = db, run_id
         self.snapshot, self.result, self.ruleset = json.loads(row[0]), json.loads(row[1]), json.loads(row[2])
         self.period_start, self.period_end = _d(row[3]), _d(row[4])
         snap = self.snapshot
@@ -160,11 +158,18 @@ class Run:
                           "detail": f"{_inr(note['amount_cents'])} ({share:.0f}% of the invoice) · {note.get('reason') or ''}"
                                     + (f" · issued {(_d(note['credit_date']) - self.period_end).days} days after the year closed" if after and when <= self.period_end else ""),
                           "source": "Books (frozen in this run)"})
-        links.append(self._bank_link(inv))
+        bank_link = self._bank_link(inv)
+        links.append(bank_link)
         problems = sum(1 for l in links if l["status"] in ("differs", "missing"))
+        if problems:
+            checked = sum(l["status"] in ("match", "differs", "missing") for l in links)
+            summary = f"{problems} of {checked} checked records disagree with the books or are missing."
+        elif bank_link["status"] == "info":
+            summary = "No differences found in checked records. Payment remains unconfirmed."
+        else:
+            summary = "Every record holding this sale agrees with the books."
         return {"invoice_id": invoice_id, "bill_no": bill, "customer": inv["customer_name"], "links": links,
-                "summary": "Every record holding this sale agrees with the books." if not problems else
-                           f"{problems} of {sum(1 for l in links if l['status'] not in ('not_applicable', 'recorded', 'info'))} checked records disagree with the books or are missing."}
+                "summary": summary}
 
     def _file(self, name: str) -> dict[str, str] | None:
         return {"file": name, "sha256": self.files[name]} if name in self.files else None
@@ -259,24 +264,40 @@ class Run:
                 "title": state.replace("_", " ").title().replace("Demo", "(demo key)"), "detail": detail, "source": self._file("invoice_verification_status.csv")}
 
     def _bank_link(self, inv: dict) -> dict[str, Any]:
+        stage = "Payment received"
+        bank = self.snapshot.get("bank_evidence")
+        if bank is None:
+            return {"stage": stage, "status": "info", "title": "Bank evidence was not captured",
+                    "detail": "Create a new audit run to include bank evidence.", "source": None}
+
         due = inv["gross_cents"] - sum(n["amount_cents"] for n in self.credits.get(inv["invoice_id"], []))
-        try:
-            rows = self.db.execute("SELECT txn_date, amount_cents, narration FROM p6_bank_rows WHERE direction='credit' AND narration LIKE ? ORDER BY txn_date",
-                                   (f"%{inv['bill_no']}%",)).fetchall()
-            has_statement = self.db.execute("SELECT COUNT(*) FROM p6_bank_statements").fetchone()[0] > 0
-        except sqlite3.OperationalError:
-            rows, has_statement = [], False
-        note = "Bank statement as currently stored (not part of the frozen run)"
-        if not has_statement:
-            return {"stage": "Payment received", "status": "not_applicable", "title": "No bank statement uploaded", "detail": "", "source": None}
         if due <= 0:
-            return {"stage": "Payment received", "status": "not_applicable", "title": "Nothing due", "detail": "Fully reversed by credit notes.", "source": note}
+            return {"stage": stage, "status": "not_applicable", "title": "Nothing due",
+                    "detail": "Fully reversed by credit notes.", "source": None}
+        if not bank["statements"]:
+            return {"stage": stage, "status": "info", "title": "No bank statement in this run",
+                    "detail": "Upload a statement and rerun to check payment.", "source": None}
+
+        rows = sorted((row for row in bank["credits"].get(inv["invoice_id"], [])
+                       if row["txn_date"] >= inv["invoice_date"]),
+                      key=lambda row: (row["txn_date"], row["statement_id"], row["row_no"]))
+        statement_ids = {row["statement_id"] for row in rows}
+        sources = [{"file": f"Bank statement {statement['statement_id']}", "sha256": statement["sha256"]}
+                   for statement in bank["statements"] if not rows or statement["statement_id"] in statement_ids]
+        provenance = {"source": None, "sources": sources, "bank_rows": rows}
         if not rows:
-            return {"stage": "Payment received", "status": "missing", "title": "No receipt naming this bill",
-                    "detail": f"{_inr(due)} due; no bank credit mentions {inv['bill_no']}.", "source": note}
-        paid = sum(r[1] for r in rows)
-        return {"stage": "Payment received", "status": "match" if paid == due else "differs", "title": f"Received {_d(rows[0][0]):%d %b %Y}",
-                "detail": f"{_inr(paid)} received against {_inr(due)} due" + ("" if paid == due else f" (difference {_inr(paid - due)})"), "source": note}
+            return {"stage": stage, "status": "missing", "title": "No credit with this exact invoice reference",
+                    "detail": f"{_inr(due)} due. Search covered captured credits on or after the invoice date.",
+                    **provenance}
+        if any(row["ambiguous"] for row in rows):
+            return {"stage": stage, "status": "info", "title": "Payment allocation needs review",
+                    "detail": "At least one captured credit matches more than one invoice. Confirm the allocation.",
+                    **provenance}
+        paid = sum(row["amount_cents"] for row in rows)
+        return {"stage": stage, "status": "match" if paid == due else "differs",
+                "title": "Referenced bank credits",
+                "detail": f"{_inr(paid)} in captured credits against {_inr(due)} due"
+                          + ("" if paid == due else f" (difference {_inr(paid - due)})"), **provenance}
 
     # ------------------------------------------------------------------ how we know
     def how(self, f: dict[str, Any]) -> dict[str, Any]:
@@ -358,7 +379,7 @@ class Run:
                 calc.append("Signature: valid. Every signed field (IRN, bill number, buyer and seller GSTIN, amount, HSN, date) matches the books.")
             if f.get("state") == "INCONSISTENT":
                 calc.append("Signature: valid. Fields that differ from the books: " + ", ".join(m.replace("_cents", "").replace("_", " ") for m in f.get("field_mismatches", [])))
-                calc.append(f"Books amount {_inr(inv.get('gross_cents'))}: the invoice was changed after it was signed and registered.")
+                calc.append(f"Books amount {_inr(inv.get('gross_cents'))}. Compare the signed document and source records to establish the cause.")
             elif f.get("state") in ("UNAVAILABLE", "UNVERIFIED"):
                 calc.append("No signed QR code supplied, so registration on the invoice portal cannot be checked.")
                 missing.append("The e-invoice IRN and signed QR from the invoice registration portal.")

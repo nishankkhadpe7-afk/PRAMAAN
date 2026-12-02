@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import app as p1
 from . import p3_dataset
 from . import p3_crypto
+from .bank_evidence import capture_bank_evidence
 from .upload_safety import UploadSafetyError, content_type, decode_base64
 
 router = APIRouter(prefix="/p3", tags=["P3 audit, sampling, evidence requests"])
@@ -65,6 +66,8 @@ def db_open() -> sqlite3.Connection:
       CREATE TRIGGER IF NOT EXISTS p3_request_reasons_no_update BEFORE UPDATE ON p3_request_reasons BEGIN SELECT RAISE(ABORT,'request reasons are append-only'); END;
       CREATE TRIGGER IF NOT EXISTS p3_request_reasons_no_delete BEFORE DELETE ON p3_request_reasons BEGIN SELECT RAISE(ABORT,'request reasons are append-only'); END;
     """)
+    from .p6_agent import init_p6
+    init_p6(db)
     return db
 
 
@@ -245,10 +248,10 @@ def snapshot_like(db: sqlite3.Connection, reference: dict[str, Any]) -> dict[str
     """Build the current snapshot in the same shape as ``reference`` so a run frozen before
     vault-referenced registers (H7) is not reported as changed merely because of the format."""
     legacy = any("source_base64" in r for r in reference.get("register_uploads", []))
-    return build_snapshot(db, inline_sources=legacy)
+    return build_snapshot(db, inline_sources=legacy, include_bank="bank_evidence" in reference)
 
 
-def build_snapshot(db: sqlite3.Connection, inline_sources: bool = False) -> dict[str, Any]:
+def build_snapshot(db: sqlite3.Connection, inline_sources: bool = False, include_bank: bool = True) -> dict[str, Any]:
     dataset_id, source_rows = _dataset_rows(db)
     dataset_manifest = None
     if dataset_id:
@@ -306,7 +309,10 @@ def build_snapshot(db: sqlite3.Connection, inline_sources: bool = False) -> dict
     related = None if related_upload is None else {"upload_id": related_upload["upload_id"], "sha256": related_upload["sha256"], "period": related_upload["period"], "records": json.loads(related_upload["parsed_json"])}
     from .p5 import capture_registers
     registers = capture_registers(db, inline_sources)
-    return {"invoices": invoices, "credit_notes": credit_notes, "p2_evidence": p2_evidence, "p3_evidence": p3_evidence, **({"p3_evidence_versions": versions} if versions else {}), "related_party_upload": related, "dataset_id": dataset_id, "dataset_manifest": dataset_manifest, "source_data": source_rows, "synthetic_fixture": bool(dataset_id), **({"register_uploads": registers} if registers else {})}
+    snapshot = {"invoices": invoices, "credit_notes": credit_notes, "p2_evidence": p2_evidence, "p3_evidence": p3_evidence, **({"p3_evidence_versions": versions} if versions else {}), "related_party_upload": related, "dataset_id": dataset_id, "dataset_manifest": dataset_manifest, "source_data": source_rows, "synthetic_fixture": bool(dataset_id), **({"register_uploads": registers} if registers else {})}
+    if include_bank:
+        snapshot["bank_evidence"] = capture_bank_evidence(db, invoices)
+    return snapshot
 
 
 def make_finding(test_id: str, object_ref: str, state: str, reason: str, **fields: Any) -> dict[str, Any]:

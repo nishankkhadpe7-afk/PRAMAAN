@@ -2,16 +2,86 @@
 import asyncio
 import base64
 import json
+import sqlite3
 import unittest
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from Pramaan.backend import app as p1, p3, p6_agent, security
+from Pramaan.backend import app as p1, bank_evidence, p3, p6_agent, proof, security
 from Pramaan.backend.evaluate_agent import build_instance
 from Pramaan.backend.party_match import compare
+
+
+class FrozenBankProofTests(unittest.TestCase):
+    def test_rerun_captures_new_bank_version(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(p1, ROOT=root, DB_PATH=root / "p1.sqlite3", VAULT=root / "vault"):
+                p3.import_fixture_dataset()
+                initial = p3.create_audit_run(p3.AuditRunIn(
+                    period_start="2025-04-01", period_end="2025-06-30", sampling_seed="frozen-bank-test-seed",
+                ))["run_id"]
+                db = p3.db_open()
+                try:
+                    original = proof.Run(db, initial)
+                    invoice = original.invoices["INV-003"]
+                    initial_link = original._bank_link(invoice)
+                    self.assertEqual(initial_link["title"], "No bank statement in this run")
+                    source = f"date,amount,direction,narration,reference\n2025-07-01,1.00,credit,TRANSFER,{invoice['bill_no']}\n"
+                    uploaded = p6_agent.upload_bank_statement(p6_agent.BankStatementIn(
+                        period="July 2025", source_base64=base64.b64encode(source.encode()).decode(),
+                    ))
+                    rerun_id = p3.rerun_audit(initial)["run_id"]
+                    self.assertNotEqual(rerun_id, initial)
+                    self.assertEqual(proof.Run(db, initial)._bank_link(invoice), initial_link)
+                    link = proof.Run(db, rerun_id)._bank_link(invoice)
+                    self.assertEqual(link["sources"][0]["sha256"], uploaded["sha256"])
+                    self.assertTrue(p3.reproduce_audit_run(rerun_id)["identical"])
+                finally:
+                    db.close()
+
+    def test_exact_references_and_later_uploads(self):
+        with sqlite3.connect(":memory:") as db:
+            db.row_factory = sqlite3.Row
+            p6_agent.init_p6(db)
+            invoices = [
+                {"invoice_id": invoice_id, "bill_no": bill, "gross_cents": 100,
+                 "invoice_date": "2026-01-01"}
+                for invoice_id, bill in (("first", "INV-1"), ("second", "INV-10"), ("third", "INV-2"))
+            ]
+            db.execute("INSERT INTO p6_bank_statements VALUES ('A', 'hash-a', '2026', 2, 'employee')")
+            db.executemany(
+                "INSERT INTO p6_bank_rows VALUES (?, ?, '2026-01-02', 100, 'credit', ?, ?, '', NULL, ?)",
+                [("A", 1, "NEFT INV-10", "", "row-1"), ("A", 2, "NEFT INV-2 INV-10", "", "row-2")],
+            )
+            run = proof.Run.__new__(proof.Run)
+            run.credits = {}
+            frozen = bank_evidence.capture_bank_evidence(db, invoices)
+            run.snapshot = {"bank_evidence": frozen}
+            before = run._bank_link(invoices[0])
+            self.assertEqual(before["status"], "missing")
+            self.assertEqual(run._bank_link(invoices[1])["title"], "Payment allocation needs review")
+
+            db.execute("INSERT INTO p6_bank_statements VALUES ('B', 'hash-b', '2026', 2, 'employee')")
+            db.executemany(
+                "INSERT INTO p6_bank_rows VALUES (?, ?, '2026-01-02', 100, 'credit', ?, ?, '', NULL, ?)",
+                [("B", 1, "TRANSFER", " inv-1 ", "row-3"), ("B", 2, "NEFT INV-10", "", "row-1")],
+            )
+            current = bank_evidence.capture_bank_evidence(db, invoices)
+            self.assertEqual(run._bank_link(invoices[0]), before)
+            run.snapshot = {"bank_evidence": current}
+            linked = run._bank_link(invoices[0])
+            self.assertEqual(linked["status"], "match")
+            self.assertEqual(linked["sources"], [{"file": "Bank statement B", "sha256": "hash-b"}])
+            self.assertEqual([row["row_hash"] for row in linked["bank_rows"]], ["row-3"])
+            self.assertEqual(len(current["credits"]["second"]), 2)
+
+            run.snapshot = {}
+            self.assertEqual(run._bank_link(invoices[0])["title"], "Bank evidence was not captured")
 
 
 class PartyMatchTests(unittest.TestCase):

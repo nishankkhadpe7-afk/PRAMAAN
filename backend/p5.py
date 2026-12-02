@@ -425,7 +425,9 @@ def create_export_package(run_id: str, payload: PackageIn):
             raise HTTPException(409, "register is not in this immutable run; rerun after upload")
         register_bytes(register)
         index = evidence_index(snapshot, register)
-        for sha in sorted({item["sha256"] for item in index.values() if item.get("sha256")}):
+        source_hashes = {item["sha256"] for item in index.values() if item.get("sha256")}
+        source_hashes.update(statement["sha256"] for statement in snapshot.get("bank_evidence", {}).get("statements", []))
+        for sha in sorted(source_hashes):
             if not p1.blob_intact(sha):
                 raise HTTPException(409, "source evidence integrity failure")
         findings = enrich(audit_findings(snapshot, result, register), run, snapshot, result, index)
