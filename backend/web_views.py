@@ -525,7 +525,7 @@ def run_data_checks(db, run_id, row, snapshot, result, upload_id):
             add("reconcile", "Register reconciles to recorded sales", "warn", "This register was never reconciled before the snapshot; its differences are unknown.")
         else:
             add("reconcile", "Register reconciles to recorded sales", "fail" if differences else "pass",
-                f"{differences} difference(s): {t00.get('FIELD_DIFF', 0)} changed values, {t00.get('REGISTER_ONLY', 0)} register entries with no sale, {t00.get('SYSTEM_ONLY', 0)} sales missing from the register" + (f", {t00['DUPLICATE_ROW']} repeated bill row(s)" if register_reconciliation.get('DUPLICATE_ROW') else "") + "." if differences else f"All {len(register.get('rows', []))} register rows match the recorded sales.")
+                f"{differences} difference(s): {register_reconciliation.get('FIELD_DIFF', 0)} changed values, {register_reconciliation.get('REGISTER_ONLY', 0)} register entries with no sale, {register_reconciliation.get('SYSTEM_ONLY', 0)} sales missing from the register" + (f", {register_reconciliation['DUPLICATE_ROW']} repeated bill row(s)" if register_reconciliation.get('DUPLICATE_ROW') else "") + "." if differences else f"All {len(register.get('rows', []))} register rows match the recorded sales.")
         parse = register_reconciliation.get("PARSE_REVIEW", 0)
         add("readable", "Every register row could be read", "warn" if parse else "pass",
             f"{parse} row(s) have missing or unreadable values that could not be compared." if parse else f"All {len(register.get('rows', []))} rows were readable.")

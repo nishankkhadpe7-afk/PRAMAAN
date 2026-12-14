@@ -140,7 +140,9 @@ class P1RegressionTests(unittest.TestCase):
             with patch.object(audit_runs, "ENGINE_FINGERPRINT", "different-engine"):
                 self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/context", headers=self.auditor))
             self.assertEqual(len(calls), 2)
-            self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/integrity", headers=self.auditor))
+            integrity = self.ok(self.http.get(f"/ui/runs/{self.run['run_id']}/integrity", headers=self.auditor))
+            reconciliation = next(check for check in integrity["data_checks"] if check["key"] == "reconcile")
+            self.assertIn("changed values", reconciliation["detail"])
             self.assertEqual(len(calls), 3, "the Integrity tab always recomputes")
 
     def test_legacy_inline_snapshot_is_not_reported_as_changed(self):
