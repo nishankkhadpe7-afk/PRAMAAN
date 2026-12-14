@@ -105,6 +105,8 @@ class ExplainIntegrityTests(unittest.TestCase):
         self.assertTrue(report["all_passed"])
         statuses = {c["key"]: c["status"] for c in report["data_checks"]}
         self.assertEqual(statuses["reconcile"], "fail")
+        reconciliation = next(c for c in report["data_checks"] if c["key"] == "reconcile")
+        self.assertIn("changed values", reconciliation["detail"])
         self.assertEqual(statuses["money"], "fail")
         self.assertEqual(statuses["evidence"], "warn")
         self.assertEqual(report["overall"], "fail")
